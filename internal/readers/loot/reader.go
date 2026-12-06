@@ -1,4 +1,4 @@
-// Package loot reads loot pick-ups and deaths seen during a ZvZ (ADR 0098 §9).
+// Package loot reads loot pick-ups and deaths seen during a ZvZ.
 //
 // The loot log is items only: silver (evOtherGrabbedLoot with [3]=true) and
 // items taken from mob chests stay out. Formats: docs/eventos-loot.md.

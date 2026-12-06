@@ -1,4 +1,4 @@
-// Package chest reads snapshots of the guild chest tabs (ADR 0098 §7).
+// Package chest reads snapshots of the guild chest tabs.
 //
 // It follows evGuildVaultInfo (the tabs of a guild chest) and
 // evAttachItemContainer (the content of the tab being opened), with the items

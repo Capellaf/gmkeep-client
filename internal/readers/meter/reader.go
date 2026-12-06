@@ -1,4 +1,4 @@
-// Package meter reads damage, healing and damage taken during a ZvZ (ADR 0098 §8).
+// Package meter reads damage, healing and damage taken during a ZvZ.
 //
 // It sums evHealthUpdate and evHealthUpdates per named player and keeps one
 // hash per game event, so a retransmitted event counts once here and the
