@@ -1,0 +1,4 @@
+dist/
+*.exe
+gmkeep-spike-*.jsonl
+*.syso

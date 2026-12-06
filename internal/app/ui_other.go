@@ -1,0 +1,43 @@
+//go:build !windows
+
+package app
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strings"
+)
+
+func acquireInstance() (release func(), ok bool) { return func() {}, true }
+
+// NewUI returns a console UI (outside Windows, for development only).
+func NewUI() UI { return consoleUI{} }
+
+type consoleUI struct{}
+
+func (consoleUI) AskPairCode(prompt string) (string, bool) {
+	fmt.Println(prompt)
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(line), true
+}
+
+func (consoleUI) Info(msg string)  { fmt.Println(msg) }
+func (consoleUI) Error(msg string) { fmt.Fprintln(os.Stderr, msg) }
+
+func (consoleUI) StartTray(tip string, onStop func()) (Tray, error) {
+	fmt.Println(tip + " (Enter para parar)")
+	go func() {
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		onStop()
+	}()
+	return consoleTray{}, nil
+}
+
+type consoleTray struct{}
+
+func (consoleTray) SetTip(tip string) { fmt.Println(tip) }
+func (consoleTray) Close()            {}

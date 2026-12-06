@@ -1,0 +1,288 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Capellaf/gmkeep-client/internal/api"
+	"github.com/Capellaf/gmkeep-client/internal/capture"
+	"github.com/Capellaf/gmkeep-client/internal/protocol"
+	"github.com/Capellaf/gmkeep-client/internal/session"
+	"github.com/Capellaf/gmkeep-client/internal/store"
+	"github.com/Capellaf/gmkeep-client/internal/update"
+)
+
+// UI is what the client shows to the user: a code prompt, messages and the tray icon.
+type UI interface {
+	// AskPairCode shows a small window asking for the 6-digit code; ok is
+	// false when the user closes it.
+	AskPairCode(prompt string) (code string, ok bool)
+	Info(msg string)
+	Error(msg string)
+	// StartTray shows the tray icon; onStop runs when the user picks "Parar leitura".
+	StartTray(tip string, onStop func()) (Tray, error)
+}
+
+// Tray is the tray icon of a running reading.
+type Tray interface {
+	SetTip(tip string)
+	Close()
+}
+
+// Options configure one run of the client.
+type Options struct {
+	Args    []string // non-flag arguments: the gmkeep:// link, if any
+	BaseURL string
+	Version string
+	UI      UI
+}
+
+// App holds the client's services for one run.
+type App struct {
+	opts     Options
+	dir      string
+	log      *slog.Logger
+	tokens   *store.TokenStore
+	sessions *store.Sessions
+	client   *api.Client
+}
+
+var errCanceled = errors.New("canceled by the user")
+
+// Run executes the client and returns the process exit code.
+func Run(ctx context.Context, opts Options) int {
+	dir, err := DataDir()
+	if err != nil {
+		opts.UI.Error("Não encontrei a pasta de dados do Windows: " + err.Error())
+		return 1
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		opts.UI.Error("Não consegui criar " + dir + ": " + err.Error())
+		return 1
+	}
+	logFile, err := os.OpenFile(filepath.Join(dir, "gmkeep-client.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		opts.UI.Error("Não consegui abrir o log: " + err.Error())
+		return 1
+	}
+	defer logFile.Close()
+	a := &App{
+		opts:     opts,
+		dir:      dir,
+		log:      slog.New(slog.NewTextHandler(logFile, nil)),
+		tokens:   store.NewTokenStore(dir),
+		sessions: store.NewSessions(filepath.Join(dir, "sessions")),
+	}
+	if err := a.run(ctx); err != nil {
+		if errors.Is(err, errCanceled) {
+			return 0
+		}
+		a.log.Error("run failed", "err", err)
+		a.opts.UI.Error(userMessage(err))
+		return 1
+	}
+	return 0
+}
+
+func (a *App) run(ctx context.Context) error {
+	a.log.Info("client start", "version", a.opts.Version, "args", a.opts.Args, "admin", capture.IsAdmin())
+	if exe, err := os.Executable(); err != nil {
+		a.log.Warn("executable path", "err", err)
+	} else if target, err := Install(exe, a.dir, UserRegistry{}); err != nil {
+		a.log.Warn("install", "err", err)
+	} else {
+		a.log.Info("installed", "path", target)
+	}
+
+	var link *Link
+	if len(a.opts.Args) > 0 {
+		l, err := ParseLink(a.opts.Args[0])
+		if err != nil {
+			return fmt.Errorf("link: %w", err)
+		}
+		link = l
+	}
+
+	token, err := a.ensureToken(ctx)
+	if err != nil {
+		return err
+	}
+	client := api.NewClient(a.opts.BaseURL, token, a.opts.Version)
+	a.client = client
+	runner := &session.Runner{Sessions: a.sessions, API: client, Version: a.opts.Version, Log: a.log}
+
+	if link == nil {
+		err := a.handleAuth(runner.SendPending(ctx, ""))
+		if err != nil {
+			a.log.Warn("pending batches not sent", "err", err)
+		}
+		msg := "Este PC está conectado ao GMKeep. Para ler, volte ao GMKeep e clique em \"Iniciar leitura\"."
+		if n := a.checkUpdate(ctx, client); n != nil {
+			msg += "\n\n" + n.Text()
+		}
+		a.opts.UI.Info(msg)
+		return nil
+	}
+
+	if !capture.IsAdmin() {
+		// The native socket needs administrator: ask through UAC and let the
+		// elevated copy do the reading.
+		if err := capture.RelaunchElevated(); err != nil {
+			return fmt.Errorf("%w: %v", errNeedAdmin, err)
+		}
+		return nil
+	}
+	release, ok := acquireInstance()
+	if !ok {
+		return errAlreadyReading
+	}
+	defer release()
+	return a.read(ctx, runner, link)
+}
+
+var (
+	errNeedAdmin      = errors.New("administrator rights refused")
+	errAlreadyReading = errors.New("another reading is running")
+)
+
+func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) error {
+	// Batches left from earlier runs go in the background while this one reads.
+	go func() {
+		if err := a.handleAuth(runner.SendPending(ctx, link.SessionID)); err != nil {
+			a.log.Warn("pending batches not sent", "err", err)
+		}
+	}()
+
+	stop := make(chan struct{})
+	stopOnce := func() {
+		select {
+		case <-stop:
+		default:
+			close(stop)
+		}
+	}
+	tray, err := a.opts.UI.StartTray("GMKeep: lendo o jogo", stopOnce)
+	if err != nil {
+		a.log.Warn("tray", "err", err)
+	} else {
+		defer tray.Close()
+		go func() {
+			if n := a.checkUpdate(ctx, a.client); n != nil {
+				tray.SetTip("GMKeep: lendo o jogo · versão " + n.Latest + " disponível")
+			}
+		}()
+	}
+
+	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
+	start := func(h capture.Handler) error {
+		_, err := capture.OpenRawSocket(protocol.GamePort, func() capture.Handler { return h })
+		return err
+	}
+	meta := &store.Meta{ID: link.SessionID, Modes: link.Modes, BaseURL: a.opts.BaseURL, StartedAt: time.Now().UTC()}
+	reason, err := runner.Record(ctx, meta, start, stop)
+	if err != nil {
+		return err
+	}
+	if tray != nil {
+		tray.SetTip("GMKeep: enviando a leitura")
+	}
+	if reason == session.StoppedByExit {
+		return nil // sent on the next start
+	}
+	return a.handleAuth(runner.Finish(context.WithoutCancel(ctx), link.SessionID))
+}
+
+// checkUpdate looks for a newer client version; failures are only logged.
+func (a *App) checkUpdate(ctx context.Context, src update.VersionSource) *update.Notice {
+	n, err := update.Check(ctx, src, a.opts.Version)
+	if err != nil {
+		a.log.Warn("version check", "err", err)
+		return nil
+	}
+	if n != nil {
+		a.log.Info("newer version available", "latest", n.Latest, "url", n.DownloadURL)
+	}
+	return n
+}
+
+// ensureToken returns the saved device token or pairs this PC with a code.
+func (a *App) ensureToken(ctx context.Context) (string, error) {
+	tok, err := a.tokens.Load()
+	if err == nil {
+		return tok, nil
+	}
+	if !errors.Is(err, store.ErrNoToken) {
+		a.log.Warn("saved token unreadable; pairing again", "err", err)
+	}
+	client := api.NewClient(a.opts.BaseURL, "", a.opts.Version)
+	name, _ := os.Hostname()
+	prompt := "Digite o código de 6 dígitos de Ferramentas › Cliente GMKeep › Conectar este PC."
+	for {
+		code, ok := a.opts.UI.AskPairCode(prompt)
+		if !ok {
+			return "", errCanceled
+		}
+		code = digitsOnly(code)
+		if len(code) != 6 {
+			prompt = "O código tem 6 dígitos. Digite o código de Ferramentas › Cliente GMKeep › Conectar este PC."
+			continue
+		}
+		res, err := client.Pair(ctx, code, name)
+		if api.HasCode(err, api.CodeInvalidCode) {
+			prompt = "Código inválido ou vencido. Gere outro no GMKeep e digite aqui."
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("pair: %w", err)
+		}
+		if err := a.tokens.Save(res.Token); err != nil {
+			return "", fmt.Errorf("save token: %w", err)
+		}
+		a.log.Info("paired", "device", res.DeviceID)
+		return res.Token, nil
+	}
+}
+
+// handleAuth forgets a revoked token, so the next start asks for a new code.
+func (a *App) handleAuth(err error) error {
+	if api.HasCode(err, api.CodeInvalidToken) {
+		if derr := a.tokens.Delete(); derr != nil {
+			a.log.Warn("delete token", "err", derr)
+		}
+	}
+	return err
+}
+
+func digitsOnly(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// userMessage turns an error into the text shown to the user.
+func userMessage(err error) string {
+	var up *api.UpgradeError
+	switch {
+	case errors.As(err, &up):
+		return "Esta versão do cliente GMKeep é antiga. Baixe a nova em: " + up.DownloadURL
+	case api.HasCode(err, api.CodeInvalidToken):
+		return "Este PC foi desconectado do GMKeep. Abra o cliente de novo para conectar com um código novo."
+	case api.HasCode(err, api.CodeSessionClosed):
+		return "Esta leitura já foi encerrada no GMKeep. Inicie uma nova pela página."
+	case errors.Is(err, errNeedAdmin):
+		return "A leitura precisa de permissão de administrador. Clique em \"Iniciar leitura\" de novo e aceite o aviso do Windows."
+	case errors.Is(err, errAlreadyReading):
+		return "Já há uma leitura em andamento neste PC. Pare a atual pelo ícone da bandeja antes de iniciar outra."
+	}
+	return "O cliente GMKeep encontrou um erro: " + err.Error() + "\nO que não foi enviado vai na próxima vez que o cliente abrir."
+}

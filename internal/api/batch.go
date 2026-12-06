@@ -1,0 +1,134 @@
+// Package api is the Go side of the GMKeep client API (/api/client/v1): the
+// batch contract and the HTTP client. It mirrors docs/client-api.md in the
+// GMKeep repository; change both together.
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+)
+
+// SchemaVersion is the batch format version sent in every import.
+const SchemaVersion = 1
+
+// Reading modes a session can have (client_session.modes).
+const (
+	ModeChests = "chests"
+	ModeZvZ    = "zvz"
+)
+
+// Batch is everything one session sends in its import. Each reader fills its
+// own part; the rest stays empty.
+type Batch struct {
+	SchemaVersion int             `json:"schema_version"`
+	SessionID     string          `json:"session_id"`
+	ClientVersion string          `json:"client_version"`
+	Modes         []string        `json:"modes"`
+	StartedAt     time.Time       `json:"started_at"`
+	StoppedAt     time.Time       `json:"stopped_at"`
+	Chests        []ChestSnapshot `json:"chests"`
+	Meter         *Meter          `json:"meter,omitempty"`
+	Loot          []LootEvent     `json:"loot"`
+	Deaths        []Death         `json:"deaths"`
+	// ImportHash identifies the batch content; the server ignores a repeated
+	// import with the same hash. Set it with Seal.
+	ImportHash string `json:"import_hash"`
+}
+
+// ChestSnapshot is one guild chest tab as read in the game (chest_snapshot).
+type ChestSnapshot struct {
+	ReadAt     time.Time   `json:"read_at"`
+	Location   string      `json:"location"`
+	ChestName  string      `json:"chest_name"`
+	TabName    string      `json:"tab_name"`
+	GameTabID  string      `json:"game_tab_id"`
+	TotalValue int64       `json:"total_value"`
+	Items      []ChestItem `json:"items"`
+}
+
+// ChestItem is one slot of a chest tab (chest_snapshot_item).
+type ChestItem struct {
+	Slot     int    `json:"slot"`
+	ItemID   string `json:"item_id"`
+	Enchant  int    `json:"enchant"`
+	Quality  *int   `json:"quality,omitempty"`
+	Qty      int    `json:"qty"`
+	EstValue *int64 `json:"est_value,omitempty"`
+}
+
+// Meter is the damage, healing and damage taken this reader saw. EventsHashes
+// lets the server count each game event once across readers.
+type Meter struct {
+	Players      []MeterPlayer `json:"players"`
+	EventsHashes []string      `json:"events_hashes"`
+}
+
+// MeterPlayer is the total of one player seen by this reader.
+type MeterPlayer struct {
+	Name        string `json:"name"`
+	GuildName   string `json:"guild_name,omitempty"`
+	Damage      int64  `json:"damage"`
+	Healing     int64  `json:"healing"`
+	DamageTaken int64  `json:"damage_taken"`
+}
+
+// Loot source kinds (loot_event.source_kind).
+const (
+	LootFromPlayer = "player"
+	LootFromMob    = "mob"
+	LootFromChest  = "chest"
+	LootFromGround = "ground"
+)
+
+// LootEvent is one loot pick-up seen by this reader (loot_event).
+type LootEvent struct {
+	EventHash   string    `json:"event_hash"`
+	TS          time.Time `json:"ts"`
+	LooterName  string    `json:"looter_name"`
+	LooterGuild string    `json:"looter_guild,omitempty"`
+	SourceKind  string    `json:"source_kind"`
+	SourceName  string    `json:"source_name,omitempty"`
+	ItemID      string    `json:"item_id"`
+	Enchant     int       `json:"enchant"`
+	Quality     *int      `json:"quality,omitempty"`
+	Qty         int       `json:"qty"`
+	Silver      *int64    `json:"silver,omitempty"`
+}
+
+// Death is a player death seen near this reader (client_death), used to
+// check loot against what was lost.
+type Death struct {
+	TS         time.Time `json:"ts"`
+	VictimName string    `json:"victim_name"`
+	KillerName string    `json:"killer_name,omitempty"`
+}
+
+// NewBatch returns an empty batch with non-nil lists, so they encode as [].
+func NewBatch(sessionID, clientVersion string, modes []string, started, stopped time.Time) *Batch {
+	return &Batch{
+		SchemaVersion: SchemaVersion,
+		SessionID:     sessionID,
+		ClientVersion: clientVersion,
+		Modes:         append([]string{}, modes...),
+		StartedAt:     started.UTC(),
+		StoppedAt:     stopped.UTC(),
+		Chests:        []ChestSnapshot{},
+		Loot:          []LootEvent{},
+		Deaths:        []Death{},
+	}
+}
+
+// Seal sets ImportHash to the SHA-256 of the batch without the hash itself.
+// The same content always gives the same hash, so a resend is idempotent.
+func (b *Batch) Seal() error {
+	b.ImportHash = ""
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(raw)
+	b.ImportHash = hex.EncodeToString(sum[:])
+	return nil
+}

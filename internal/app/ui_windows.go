@@ -1,0 +1,429 @@
+package app
+
+import (
+	"errors"
+	"runtime"
+	"sync"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// Win32 UI: a message box, a small window for the pairing code and the tray
+// icon with "Parar leitura". Plain user32/shell32 calls, no extra dependency.
+
+var (
+	user32   = windows.NewLazySystemDLL("user32.dll")
+	shell32  = windows.NewLazySystemDLL("shell32.dll")
+	gdi32    = windows.NewLazySystemDLL("gdi32.dll")
+	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+
+	procRegisterClassEx   = user32.NewProc("RegisterClassExW")
+	procCreateWindowEx    = user32.NewProc("CreateWindowExW")
+	procDefWindowProc     = user32.NewProc("DefWindowProcW")
+	procDestroyWindow     = user32.NewProc("DestroyWindow")
+	procGetMessage        = user32.NewProc("GetMessageW")
+	procTranslateMessage  = user32.NewProc("TranslateMessage")
+	procDispatchMessage   = user32.NewProc("DispatchMessageW")
+	procIsDialogMessage   = user32.NewProc("IsDialogMessageW")
+	procPostQuitMessage   = user32.NewProc("PostQuitMessage")
+	procPostMessage       = user32.NewProc("PostMessageW")
+	procSendMessage       = user32.NewProc("SendMessageW")
+	procGetWindowText     = user32.NewProc("GetWindowTextW")
+	procMessageBox        = user32.NewProc("MessageBoxW")
+	procLoadIcon          = user32.NewProc("LoadIconW")
+	procLoadCursor        = user32.NewProc("LoadCursorW")
+	procShowWindow        = user32.NewProc("ShowWindow")
+	procSetForeground     = user32.NewProc("SetForegroundWindow")
+	procSetFocus          = user32.NewProc("SetFocus")
+	procGetSystemMetrics  = user32.NewProc("GetSystemMetrics")
+	procCreatePopupMenu   = user32.NewProc("CreatePopupMenu")
+	procAppendMenu        = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu    = user32.NewProc("TrackPopupMenu")
+	procDestroyMenu       = user32.NewProc("DestroyMenu")
+	procGetCursorPos      = user32.NewProc("GetCursorPos")
+	procShellNotifyIcon   = shell32.NewProc("Shell_NotifyIconW")
+	procGetStockObject    = gdi32.NewProc("GetStockObject")
+	procGetModuleHandle   = kernel32.NewProc("GetModuleHandleW")
+	procGetSysColorBrush  = user32.NewProc("GetSysColorBrush")
+	procSetProcessDPIAwre = user32.NewProc("SetProcessDPIAware")
+)
+
+const (
+	wmNull     = 0x0000
+	wmDestroy  = 0x0002
+	wmClose    = 0x0010
+	wmSetFont  = 0x0030
+	wmCommand  = 0x0111
+	wmLBtnUp   = 0x0202
+	wmRBtnUp   = 0x0205
+	wmApp      = 0x8000
+	wmTrayIcon = wmApp + 1
+	wmSetTip   = wmApp + 2
+
+	wsCaption   = 0x00C00000
+	wsSysMenu   = 0x00080000
+	wsVisible   = 0x10000000
+	wsChild     = 0x40000000
+	wsTabStop   = 0x00010000
+	wsExClient  = 0x00000200
+	wsExTopmost = 0x00000008
+	esCenter    = 0x0001
+	esNumber    = 0x2000
+	bsDefPush   = 0x0001
+	emLimitText = 0x00C5
+	swShow      = 5
+
+	idOK     = 1
+	idCancel = 2
+	idStop   = 100
+
+	mbIconError = 0x10
+	mbIconInfo  = 0x40
+	mbTopmost   = 0x40000
+	mbSetFore   = 0x10000
+
+	nimAdd     = 0
+	nimModify  = 1
+	nimDelete  = 2
+	nifMessage = 0x1
+	nifIcon    = 0x2
+	nifTip     = 0x4
+
+	mfString      = 0x0
+	mfGrayed      = 0x1
+	tpmRightBtn   = 0x2
+	tpmReturnCmd  = 0x100
+	idiApp        = 32512
+	idcArrow      = 32512
+	colorBtnFace  = 15
+	defaultGUI    = 17
+	smCxScreen    = 0
+	smCyScreen    = 1
+	windowTitle   = "GMKeep"
+	pairClassName = "GMKeepPairWindow"
+	trayClassName = "GMKeepTrayWindow"
+)
+
+type wndClassEx struct {
+	Size       uint32
+	Style      uint32
+	WndProc    uintptr
+	ClsExtra   int32
+	WndExtra   int32
+	Instance   uintptr
+	Icon       uintptr
+	Cursor     uintptr
+	Background uintptr
+	MenuName   *uint16
+	ClassName  *uint16
+	IconSm     uintptr
+}
+
+type point struct{ X, Y int32 }
+
+type winMsg struct {
+	Hwnd    uintptr
+	Message uint32
+	WParam  uintptr
+	LParam  uintptr
+	Time    uint32
+	Pt      point
+	Private uint32
+}
+
+type notifyIconData struct {
+	Size            uint32
+	Wnd             uintptr
+	ID              uint32
+	Flags           uint32
+	CallbackMessage uint32
+	Icon            uintptr
+	Tip             [128]uint16
+	State           uint32
+	StateMask       uint32
+	Info            [256]uint16
+	Version         uint32
+	InfoTitle       [64]uint16
+	InfoFlags       uint32
+	GUIDItem        windows.GUID
+	BalloonIcon     uintptr
+}
+
+// handler handles one window's messages; done=false falls back to DefWindowProc.
+type handler func(hwnd uintptr, msg uint32, w, l uintptr) (result uintptr, done bool)
+
+var (
+	handlers   sync.Map // hwnd -> handler
+	classes    sync.Map // class name -> struct{}
+	procOnce   sync.Once
+	wndProcPtr uintptr
+)
+
+func wndProc(hwnd, msg, w, l uintptr) uintptr {
+	if h, ok := handlers.Load(hwnd); ok {
+		if r, done := h.(handler)(hwnd, uint32(msg), w, l); done {
+			return r
+		}
+	}
+	r, _, _ := procDefWindowProc.Call(hwnd, msg, w, l)
+	return r
+}
+
+func utf16(s string) *uint16 {
+	p, _ := windows.UTF16PtrFromString(s)
+	return p
+}
+
+func instance() uintptr {
+	h, _, _ := procGetModuleHandle.Call(0)
+	return h
+}
+
+func registerClass(name string) error {
+	procOnce.Do(func() {
+		procSetProcessDPIAwre.Call()
+		wndProcPtr = windows.NewCallback(wndProc)
+	})
+	if _, ok := classes.Load(name); ok {
+		return nil
+	}
+	icon, _, _ := procLoadIcon.Call(0, idiApp)
+	cursor, _, _ := procLoadCursor.Call(0, idcArrow)
+	brush, _, _ := procGetSysColorBrush.Call(colorBtnFace)
+	wc := wndClassEx{
+		WndProc:    wndProcPtr,
+		Instance:   instance(),
+		Icon:       icon,
+		Cursor:     cursor,
+		Background: brush,
+		ClassName:  utf16(name),
+		IconSm:     icon,
+	}
+	wc.Size = uint32(unsafe.Sizeof(wc))
+	if r, _, err := procRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
+		return err
+	}
+	classes.Store(name, struct{}{})
+	return nil
+}
+
+func createWindow(exStyle uint32, class, title string, style uint32, x, y, w, h int32, parent, id uintptr) (uintptr, error) {
+	hwnd, _, err := procCreateWindowEx.Call(uintptr(exStyle), uintptr(unsafe.Pointer(utf16(class))), uintptr(unsafe.Pointer(utf16(title))),
+		uintptr(style), uintptr(x), uintptr(y), uintptr(w), uintptr(h), parent, id, instance(), 0)
+	if hwnd == 0 {
+		return 0, err
+	}
+	return hwnd, nil
+}
+
+// messageLoop pumps the thread's messages until PostQuitMessage.
+func messageLoop(dialog uintptr) {
+	var m winMsg
+	for {
+		r, _, _ := procGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(r) <= 0 {
+			return
+		}
+		if dialog != 0 {
+			if r, _, _ := procIsDialogMessage.Call(dialog, uintptr(unsafe.Pointer(&m))); r != 0 {
+				continue
+			}
+		}
+		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		procDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
+	}
+}
+
+// NewUI returns the Windows UI.
+func NewUI() UI { return winUI{} }
+
+type winUI struct{}
+
+func messageBox(text string, flags uintptr) {
+	procMessageBox.Call(0, uintptr(unsafe.Pointer(utf16(text))), uintptr(unsafe.Pointer(utf16(windowTitle))), flags|mbTopmost|mbSetFore)
+}
+
+func (winUI) Info(msg string)  { messageBox(msg, mbIconInfo) }
+func (winUI) Error(msg string) { messageBox(msg, mbIconError) }
+
+// AskPairCode shows the pairing window and waits for the user.
+func (winUI) AskPairCode(prompt string) (string, bool) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := registerClass(pairClassName); err != nil {
+		return "", false
+	}
+	const w, h = 400, 200
+	sx, _, _ := procGetSystemMetrics.Call(smCxScreen)
+	sy, _, _ := procGetSystemMetrics.Call(smCyScreen)
+	hwnd, err := createWindow(wsExTopmost, pairClassName, "GMKeep: conectar este PC", wsCaption|wsSysMenu,
+		int32(sx)/2-w/2, int32(sy)/2-h/2, w, h, 0, 0)
+	if err != nil {
+		return "", false
+	}
+	font, _, _ := procGetStockObject.Call(defaultGUI)
+	child := func(ex uint32, class, text string, style uint32, x, y, cw, ch int32, id uintptr) uintptr {
+		c, _ := createWindow(ex, class, text, wsChild|wsVisible|style, x, y, cw, ch, hwnd, id)
+		procSendMessage.Call(c, wmSetFont, font, 1)
+		return c
+	}
+	child(0, "STATIC", prompt, 0, 16, 14, 360, 44, 0)
+	edit := child(wsExClient, "EDIT", "", wsTabStop|esCenter|esNumber, 140, 66, 110, 26, 10)
+	procSendMessage.Call(edit, emLimitText, 6, 0)
+	child(0, "BUTTON", "Conectar", wsTabStop|bsDefPush, 96, 108, 96, 30, idOK)
+	child(0, "BUTTON", "Cancelar", wsTabStop, 200, 108, 96, 30, idCancel)
+
+	var code string
+	var ok bool
+	handlers.Store(hwnd, handler(func(hwnd uintptr, msg uint32, wp, _ uintptr) (uintptr, bool) {
+		switch msg {
+		case wmCommand:
+			switch wp & 0xffff {
+			case idOK:
+				buf := make([]uint16, 16)
+				procGetWindowText.Call(edit, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+				code, ok = windows.UTF16ToString(buf), true
+				procDestroyWindow.Call(hwnd)
+				return 0, true
+			case idCancel:
+				procDestroyWindow.Call(hwnd)
+				return 0, true
+			}
+		case wmClose:
+			procDestroyWindow.Call(hwnd)
+			return 0, true
+		case wmDestroy:
+			handlers.Delete(hwnd)
+			procPostQuitMessage.Call(0)
+			return 0, true
+		}
+		return 0, false
+	}))
+	procShowWindow.Call(hwnd, swShow)
+	procSetForeground.Call(hwnd)
+	procSetFocus.Call(edit)
+	messageLoop(hwnd)
+	return code, ok
+}
+
+type winTray struct {
+	hwnd    uintptr
+	mu      sync.Mutex
+	tip     string
+	stopped bool
+	done    chan struct{}
+}
+
+// StartTray shows the tray icon on its own UI thread.
+func (winUI) StartTray(tip string, onStop func()) (Tray, error) {
+	t := &winTray{tip: tip, done: make(chan struct{})}
+	ready := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer close(t.done)
+		if err := registerClass(trayClassName); err != nil {
+			ready <- err
+			return
+		}
+		hwnd, err := createWindow(0, trayClassName, windowTitle, 0, 0, 0, 0, 0, 0, 0)
+		if err != nil {
+			ready <- err
+			return
+		}
+		t.hwnd = hwnd
+		handlers.Store(hwnd, handler(func(hwnd uintptr, msg uint32, _, l uintptr) (uintptr, bool) {
+			switch msg {
+			case wmTrayIcon:
+				if l == wmRBtnUp || l == wmLBtnUp {
+					if t.showMenu() {
+						go onStop()
+					}
+				}
+				return 0, true
+			case wmSetTip:
+				t.notify(nimModify)
+				return 0, true
+			case wmClose:
+				t.notify(nimDelete)
+				procDestroyWindow.Call(hwnd)
+				return 0, true
+			case wmDestroy:
+				handlers.Delete(hwnd)
+				procPostQuitMessage.Call(0)
+				return 0, true
+			}
+			return 0, false
+		}))
+		if !t.notify(nimAdd) {
+			procDestroyWindow.Call(hwnd)
+			ready <- errors.New("tray icon not added")
+			messageLoop(0)
+			return
+		}
+		ready <- nil
+		messageLoop(0)
+	}()
+	if err := <-ready; err != nil {
+		<-t.done
+		return nil, err
+	}
+	return t, nil
+}
+
+func (t *winTray) notify(op uintptr) bool {
+	icon, _, _ := procLoadIcon.Call(0, idiApp)
+	nid := notifyIconData{Wnd: t.hwnd, ID: 1, Flags: nifMessage | nifIcon | nifTip, CallbackMessage: wmTrayIcon, Icon: icon}
+	nid.Size = uint32(unsafe.Sizeof(nid))
+	t.mu.Lock()
+	tip, _ := windows.UTF16FromString(t.tip)
+	t.mu.Unlock()
+	copy(nid.Tip[:len(nid.Tip)-1], tip)
+	r, _, _ := procShellNotifyIcon.Call(op, uintptr(unsafe.Pointer(&nid)))
+	return r != 0
+}
+
+// showMenu shows "Parar leitura" and reports whether it was picked.
+func (t *winTray) showMenu() bool {
+	menu, _, _ := procCreatePopupMenu.Call()
+	if menu == 0 {
+		return false
+	}
+	defer procDestroyMenu.Call(menu)
+	t.mu.Lock()
+	stopped := t.stopped
+	t.mu.Unlock()
+	label := "Parar leitura"
+	flags := uintptr(mfString)
+	if stopped {
+		label, flags = "Enviando a leitura…", mfString|mfGrayed
+	}
+	procAppendMenu.Call(menu, flags, idStop, uintptr(unsafe.Pointer(utf16(label))))
+	var pt point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	procSetForeground.Call(t.hwnd)
+	cmd, _, _ := procTrackPopupMenu.Call(menu, tpmReturnCmd|tpmRightBtn, uintptr(pt.X), uintptr(pt.Y), 0, t.hwnd, 0)
+	procPostMessage.Call(t.hwnd, wmNull, 0, 0)
+	if cmd != idStop || stopped {
+		return false
+	}
+	t.mu.Lock()
+	t.stopped = true
+	t.mu.Unlock()
+	return true
+}
+
+// SetTip changes the tooltip. It is only called once the reading ended, so
+// the menu item turns into "Enviando a leitura…" too.
+func (t *winTray) SetTip(tip string) {
+	t.mu.Lock()
+	t.tip = tip
+	t.stopped = true
+	t.mu.Unlock()
+	procPostMessage.Call(t.hwnd, wmSetTip, 0, 0)
+}
+
+func (t *winTray) Close() {
+	procPostMessage.Call(t.hwnd, wmClose, 0, 0)
+	<-t.done
+}

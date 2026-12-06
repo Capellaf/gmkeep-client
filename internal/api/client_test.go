@@ -1,0 +1,91 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestPairSendsCodeAndReturnsToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/client/v1/pair" || r.Method != http.MethodPost {
+			t.Errorf("got %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "" {
+			t.Error("pair sent a token")
+		}
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		if body["code"] != "123456" || body["device_name"] != "PC" {
+			t.Errorf("body = %v", body)
+		}
+		io.WriteString(w, `{"token":"t1","device_id":"d1"}`)
+	}))
+	defer srv.Close()
+	res, err := NewClient(srv.URL+"/", "", "1.0.0").Pair(context.Background(), "123456", "PC")
+	if err != nil || res.Token != "t1" {
+		t.Fatalf("pair = %+v, %v", res, err)
+	}
+}
+
+func TestErrorsKeepStableCodes(t *testing.T) {
+	status := http.StatusUnauthorized
+	body := `{"error":"invalid_token","message":"revoked"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "x", "1.0.0")
+
+	_, err := c.Heartbeat(context.Background(), "s1")
+	if !HasCode(err, CodeInvalidToken) || IsRetryable(err) {
+		t.Fatalf("401: %v (retryable %v)", err, IsRetryable(err))
+	}
+
+	status, body = http.StatusUpgradeRequired, `{"error":"upgrade_required","download_url":"https://example.test/dl"}`
+	err = c.Stop(context.Background(), "s1")
+	var up *UpgradeError
+	if !errors.As(err, &up) || up.DownloadURL != "https://example.test/dl" || IsRetryable(err) {
+		t.Fatalf("426: %v", err)
+	}
+
+	status, body = http.StatusBadGateway, "<html>"
+	if err = c.Stop(context.Background(), "s1"); !IsRetryable(err) {
+		t.Fatalf("502 not retryable: %v", err)
+	}
+}
+
+func TestImportNeedsSealedBatch(t *testing.T) {
+	b := NewBatch("s1", "1.0.0", []string{ModeZvZ}, time.Unix(0, 0), time.Unix(60, 0))
+	if err := NewClient("http://127.0.0.1:1", "x", "1").Import(context.Background(), b); err == nil {
+		t.Fatal("unsealed batch sent")
+	}
+	if err := b.Seal(); err != nil || len(b.ImportHash) != 64 {
+		t.Fatalf("seal: %q %v", b.ImportHash, err)
+	}
+	h := b.ImportHash
+	b.Loot = append(b.Loot, LootEvent{EventHash: "e1", ItemID: "T4_BAG", Qty: 1})
+	b.Seal()
+	if b.ImportHash == h {
+		t.Fatal("hash did not change with the content")
+	}
+}
+
+func TestSessionIDIsEscapedInPath(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.EscapedPath()
+		io.WriteString(w, `{"stop":false}`)
+	}))
+	defer srv.Close()
+	NewClient(srv.URL, "x", "1").Heartbeat(context.Background(), "a/b")
+	if got != "/api/client/v1/sessions/a%2Fb/heartbeat" {
+		t.Fatalf("path = %s", got)
+	}
+}
