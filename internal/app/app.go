@@ -109,6 +109,15 @@ func (a *App) run(ctx context.Context) error {
 		link = l
 	}
 
+	if link != nil && link.Action == "pair" {
+		// "Conectar este PC" opened the client with the code: pair (again) without typing.
+		if _, err := a.pair(ctx, link.Code); err != nil {
+			return err
+		}
+		a.opts.UI.Info("Este PC está conectado ao GMKeep. Para ler, volte ao GMKeep e clique em \"Iniciar leitura\".")
+		return nil
+	}
+
 	token, err := a.ensureToken(ctx)
 	if err != nil {
 		return err
@@ -220,22 +229,32 @@ func (a *App) ensureToken(ctx context.Context) (string, error) {
 	if !errors.Is(err, store.ErrNoToken) {
 		a.log.Warn("saved token unreadable; pairing again", "err", err)
 	}
+	return a.pair(ctx, "")
+}
+
+// pair trades a code for a device token and saves it. A code from the link is
+// tried first; without one, or when it is refused, the user types one.
+func (a *App) pair(ctx context.Context, code string) (string, error) {
 	client := api.NewClient(a.opts.BaseURL, "", a.opts.Version)
 	name, _ := os.Hostname()
 	prompt := "Digite o código de 6 dígitos de Ferramentas › Cliente GMKeep › Conectar este PC."
 	for {
-		code, ok := a.opts.UI.AskPairCode(prompt)
-		if !ok {
-			return "", errCanceled
-		}
-		code = digitsOnly(code)
-		if len(code) != 6 {
-			prompt = "O código tem 6 dígitos. Digite o código de Ferramentas › Cliente GMKeep › Conectar este PC."
-			continue
+		if code == "" {
+			typed, ok := a.opts.UI.AskPairCode(prompt)
+			if !ok {
+				return "", errCanceled
+			}
+			code = digitsOnly(typed)
+			if len(code) != 6 {
+				prompt = "O código tem 6 dígitos. Digite o código de Ferramentas › Cliente GMKeep › Conectar este PC."
+				code = ""
+				continue
+			}
 		}
 		res, err := client.Pair(ctx, code, name)
 		if api.HasCode(err, api.CodeInvalidCode) {
 			prompt = "Código inválido ou vencido. Gere outro no GMKeep e digite aqui."
+			code = ""
 			continue
 		}
 		if err != nil {

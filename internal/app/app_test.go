@@ -123,3 +123,15 @@ func TestDigitsOnlyAndMessages(t *testing.T) {
 		t.Fatalf("token message = %q", msg)
 	}
 }
+
+func TestParsePairLink(t *testing.T) {
+	l, err := ParseLink("gmkeep://pair?code=123456")
+	if err != nil || l.Action != "pair" || l.Code != "123456" {
+		t.Fatalf("pair link: %+v %v", l, err)
+	}
+	for _, raw := range []string{"gmkeep://pair", "gmkeep://pair?code=12345", "gmkeep://pair?code=12a456", "gmkeep://pair?code=1234567"} {
+		if l, err := ParseLink(raw); err == nil {
+			t.Errorf("%q accepted: %+v", raw, l)
+		}
+	}
+}

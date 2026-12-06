@@ -17,13 +17,15 @@ const Scheme = "gmkeep"
 
 // Link is a parsed gmkeep:// link.
 type Link struct {
-	Action    string   // "start"
-	SessionID string   // client_session id created by the app
-	Modes     []string // api.ModeChests and/or api.ModeZvZ
+	Action    string   // "start" or "pair"
+	SessionID string   // start: client_session id created by the app
+	Modes     []string // start: api.ModeChests and/or api.ModeZvZ
+	Code      string   // pair: 6-digit code from "Conectar este PC"
 }
 
-// ParseLink reads gmkeep://start?session=<id>[&modes=chests,zvz]. Without
-// modes the session reads everything; the readers off in the app send nothing.
+// ParseLink reads gmkeep://start?session=<id>[&modes=chests,zvz] and
+// gmkeep://pair?code=<6 digits>. Without modes the session reads everything;
+// the readers off in the app send nothing.
 func ParseLink(raw string) (*Link, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -38,10 +40,17 @@ func ParseLink(raw string) (*Link, error) {
 	} else if p := strings.Trim(u.Path, "/"); p != "" {
 		return nil, fmt.Errorf("invalid link path %q", u.Path)
 	}
+	q := u.Query()
+	if action == "pair" {
+		code := q.Get("code")
+		if len(code) != 6 || digitsOnly(code) != code {
+			return nil, errors.New("invalid or missing pair code")
+		}
+		return &Link{Action: action, Code: code}, nil
+	}
 	if action != "start" {
 		return nil, fmt.Errorf("unknown link action %q", action)
 	}
-	q := u.Query()
 	id := q.Get("session")
 	if !store.ValidSessionID(id) {
 		return nil, errors.New("invalid or missing session id")

@@ -108,7 +108,7 @@ type PairResponse struct {
 // Pair trades the 6-digit code shown in the app for a device token.
 func (c *Client) Pair(ctx context.Context, code, deviceName string) (*PairResponse, error) {
 	var out PairResponse
-	body := map[string]string{"code": code, "device_name": deviceName}
+	body := map[string]string{"code": code, "name": deviceName}
 	if err := c.do(ctx, http.MethodPost, "/pair", body, nil, &out); err != nil {
 		return nil, err
 	}

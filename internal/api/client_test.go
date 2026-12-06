@@ -21,7 +21,7 @@ func TestPairSendsCodeAndReturnsToken(t *testing.T) {
 		}
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
-		if body["code"] != "123456" || body["device_name"] != "PC" {
+		if body["code"] != "123456" || body["name"] != "PC" {
 			t.Errorf("body = %v", body)
 		}
 		io.WriteString(w, `{"token":"t1","device_id":"d1"}`)
