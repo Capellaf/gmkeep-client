@@ -117,3 +117,22 @@ func TestHeartbeatSendsCountersAndImportReadsNext(t *testing.T) {
 		t.Fatalf("import = %+v, %v", res, err)
 	}
 }
+
+func TestIsRefusedOnlyForRefusalCodes(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{&Error{Status: 400, Code: CodeInvalidBody}, true},
+		{&Error{Status: 422, Code: CodeModeMismatch}, true},
+		{&Error{Status: 409, Code: CodeSessionClosed}, true},
+		{&Error{Status: 403, Code: CodeSessionOtherDevice}, true},
+		{&Error{Status: 401, Code: CodeInvalidToken}, false},
+		{&Error{Status: 503, Code: "retry_later"}, false},
+		{&Error{Status: 400}, false},
+	} {
+		if got := IsRefused(c.err); got != c.want {
+			t.Errorf("IsRefused(%v) = %v", c.err, got)
+		}
+	}
+}

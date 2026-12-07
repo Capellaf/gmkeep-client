@@ -39,10 +39,18 @@ type Meta struct {
 	SentAt    time.Time `json:"sent_at,omitzero"`
 	Attempts  int       `json:"attempts,omitempty"`
 	LastError string    `json:"last_error,omitempty"`
+	// RefusedAt is when the server refused the batch for good; it is not sent
+	// again by this client version (RefusedBy).
+	RefusedAt time.Time `json:"refused_at,omitzero"`
+	RefusedBy string    `json:"refused_by,omitempty"`
 }
 
 // Pending reports whether the session still has a batch to build or send.
 func (m *Meta) Pending() bool { return m.SentAt.IsZero() }
+
+// Refused reports whether version must not send the batch again. A newer
+// client tries once more: it may build or send what the older one could not.
+func (m *Meta) Refused(version string) bool { return !m.RefusedAt.IsZero() && m.RefusedBy == version }
 
 // Sessions keeps one folder per session: <Dir>\<id>\{session.json, raw.jsonl.gz, batch.json}.
 type Sessions struct {
@@ -146,14 +154,27 @@ func (s *Sessions) Pending() ([]*Meta, error) {
 	return out, nil
 }
 
-// Cleanup removes the folders of sessions sent more than RawRetention ago.
+// Remove deletes the folder of a session (a reading cancelled in the app).
+func (s *Sessions) Remove(id string) error {
+	if !ValidSessionID(id) {
+		return fmt.Errorf("invalid session id %q", id)
+	}
+	return os.RemoveAll(filepath.Join(s.Dir, id))
+}
+
+// Cleanup removes the folders of sessions sent, or refused, more than
+// RawRetention ago.
 func (s *Sessions) Cleanup(now time.Time) (removed []string, err error) {
 	all, err := s.List()
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range all {
-		if m.Pending() || now.Sub(m.SentAt) < RawRetention {
+		done := m.SentAt
+		if m.Pending() {
+			done = m.RefusedAt
+		}
+		if done.IsZero() || now.Sub(done) < RawRetention {
 			continue
 		}
 		if rmErr := os.RemoveAll(filepath.Join(s.Dir, m.ID)); rmErr != nil {

@@ -60,6 +60,7 @@ const (
 	wmApp      = 0x8000
 	wmTrayIcon = wmApp + 1
 	wmSetTip   = wmApp + 2
+	wmNotify   = wmApp + 3
 
 	wsCaption   = 0x00C00000
 	wsSysMenu   = 0x00080000
@@ -89,6 +90,8 @@ const (
 	nifMessage = 0x1
 	nifIcon    = 0x2
 	nifTip     = 0x4
+	nifInfo    = 0x10
+	niifInfo   = 0x1
 
 	mfString      = 0x0
 	mfGrayed      = 0x1
@@ -308,11 +311,13 @@ func (winUI) AskPairCode(prompt string) (string, bool) {
 }
 
 type winTray struct {
-	hwnd    uintptr
-	mu      sync.Mutex
-	tip     string
-	stopped bool
-	done    chan struct{}
+	hwnd      uintptr
+	mu        sync.Mutex
+	tip       string
+	stopped   bool
+	infoTitle string
+	info      string
+	done      chan struct{}
 }
 
 // StartTray shows the tray icon on its own UI thread.
@@ -343,6 +348,9 @@ func (winUI) StartTray(tip string, onStop func()) (Tray, error) {
 				return 0, true
 			case wmSetTip:
 				t.notify(nimModify)
+				return 0, true
+			case wmNotify:
+				t.balloon()
 				return 0, true
 			case wmClose:
 				t.notify(nimDelete)
@@ -381,6 +389,28 @@ func (t *winTray) notify(op uintptr) bool {
 	copy(nid.Tip[:len(nid.Tip)-1], tip)
 	r, _, _ := procShellNotifyIcon.Call(op, uintptr(unsafe.Pointer(&nid)))
 	return r != 0
+}
+
+// balloon shows the pending notification (Notify) from the tray icon.
+func (t *winTray) balloon() {
+	icon, _, _ := procLoadIcon.Call(0, idiApp)
+	nid := notifyIconData{Wnd: t.hwnd, ID: 1, Flags: nifInfo | nifIcon, Icon: icon, InfoFlags: niifInfo}
+	nid.Size = uint32(unsafe.Sizeof(nid))
+	t.mu.Lock()
+	title, _ := windows.UTF16FromString(t.infoTitle)
+	info, _ := windows.UTF16FromString(t.info)
+	t.mu.Unlock()
+	copy(nid.InfoTitle[:len(nid.InfoTitle)-1], title)
+	copy(nid.Info[:len(nid.Info)-1], info)
+	procShellNotifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+}
+
+// Notify shows a Windows notification from the tray icon.
+func (t *winTray) Notify(title, msg string) {
+	t.mu.Lock()
+	t.infoTitle, t.info = title, msg
+	t.mu.Unlock()
+	procPostMessage.Call(t.hwnd, wmNotify, 0, 0)
 }
 
 // showMenu shows "Parar leitura" and reports whether it was picked.

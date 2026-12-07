@@ -3,6 +3,14 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.2.1
+
+- Leitura que o GMKeep recusa (formato ou sessão inválida) deixa de ser reenviada toda vez que o cliente abre; uma versão
+  nova do cliente tenta mais uma vez.
+- Leitura cancelada no GMKeep para na hora e é apagada do PC, sem enviar nada.
+- Ao terminar, o Windows avisa "Leitura enviada" ou, para quem confere o loot, "Agora abra o baú da guild para comparar
+  o loot".
+
 ## 0.2.0
 
 - Durante a leitura, o GMKeep mostra quantos loots, mortes e jogadores no meter o cliente já viu.

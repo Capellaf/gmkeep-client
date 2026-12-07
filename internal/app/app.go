@@ -34,8 +34,14 @@ type UI interface {
 // Tray is the tray icon of a running reading.
 type Tray interface {
 	SetTip(tip string)
+	// Notify shows a short Windows notification from the tray icon.
+	Notify(title, msg string)
 	Close()
 }
+
+// notifyLinger keeps the tray icon after the last notification, so Windows
+// shows it before the icon goes away.
+var notifyLinger = 6 * time.Second
 
 // Options configure one run of the client.
 type Options struct {
@@ -201,11 +207,16 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 	if reason == session.StoppedByExit {
 		return nil // sent on the next start
 	}
+	if reason == session.StoppedByCancel {
+		a.notifyAndLinger(tray, "Leitura cancelada", "Nada desta leitura foi enviado ao GMKeep.")
+		return nil
+	}
 	next, err := runner.Finish(context.WithoutCancel(ctx), link.SessionID)
 	if err != nil {
 		return a.handleAuth(err)
 	}
 	if next == nil || next.Phase != api.PhaseChestLive || next.SessionID == "" {
+		a.notifyAndLinger(tray, "Leitura enviada", "O GMKeep recebeu a leitura. Acompanhe na página do GMKeep.")
 		return nil
 	}
 
@@ -220,6 +231,7 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 		a.log.Warn("tray", "err", err)
 	} else {
 		tray = t
+		tray.Notify("Leitura enviada", "Agora abra o baú da guild para comparar o loot.")
 	}
 	reason, err = runner.ChestLive(ctx, next.SessionID, start, liveStop)
 	if err != nil {
@@ -227,6 +239,16 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 	}
 	a.log.Info("chest live ended", "session", next.SessionID, "reason", reason)
 	return nil
+}
+
+// notifyAndLinger shows the last notification of a reading and keeps the tray
+// icon a few seconds, so Windows shows it before the program ends.
+func (a *App) notifyAndLinger(tray Tray, title, msg string) {
+	if tray == nil {
+		return
+	}
+	tray.Notify(title, msg)
+	time.Sleep(notifyLinger)
 }
 
 // stopChan returns a channel and a function that closes it once.
@@ -352,7 +374,9 @@ func userMessage(err error) string {
 	case api.HasCode(err, api.CodeInvalidToken):
 		return "Este PC foi desconectado do GMKeep. Abra o cliente de novo para conectar com um código novo."
 	case api.HasCode(err, api.CodeSessionClosed):
-		return "Esta leitura já foi encerrada no GMKeep. Inicie uma nova pela página."
+		return "Esta leitura já foi encerrada ou cancelada no GMKeep. Inicie uma nova pela página."
+	case api.IsRefused(err):
+		return "O GMKeep recusou esta leitura e ela não será reenviada. Atualize o cliente e leia de novo pela página."
 	case errors.Is(err, errNeedAdmin):
 		return "A leitura precisa de permissão de administrador. Clique em \"Iniciar leitura\" de novo e aceite o aviso do Windows."
 	case errors.Is(err, errAlreadyReading):

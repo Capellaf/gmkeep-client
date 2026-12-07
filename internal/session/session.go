@@ -49,6 +49,7 @@ const (
 	StoppedByServer StopReason = "server" // token revoked or session closed
 	StoppedByExit   StopReason = "exit"   // the context ended (program closing)
 	StoppedByIdle   StopReason = "idle"   // chest_live: no new tab for LiveIdle
+	StoppedByCancel StopReason = "cancel" // heartbeat answered cancel: nothing is sent
 )
 
 // Runner runs sessions. Zero values of the optional fields get defaults.
@@ -172,6 +173,10 @@ func (r *Runner) Record(ctx context.Context, meta *store.Meta, start StartCaptur
 	}
 	meta.StoppedAt = r.Now().UTC()
 	r.Log.Info("session stopped", "session", meta.ID, "reason", reason, "packets", raw.Packets())
+	if reason == StoppedByCancel {
+		// Cancelled in the app: what was read is dropped, never sent.
+		return reason, r.Sessions.Remove(meta.ID)
+	}
 	return reason, r.Sessions.Save(meta)
 }
 
@@ -195,6 +200,8 @@ func (r *Runner) waitStop(ctx context.Context, id string, raw *protocol.RawWrite
 			res, err := r.API.Heartbeat(hctx, id, count.counters())
 			cancel()
 			switch {
+			case err == nil && res.Cancel:
+				return StoppedByCancel
 			case err == nil && res.Stop:
 				return StoppedByApp
 			case api.HasCode(err, api.CodeInvalidToken), api.HasCode(err, api.CodeSessionClosed):
@@ -333,6 +340,12 @@ func (r *Runner) send(ctx context.Context, meta *store.Meta, b *api.Batch) (*api
 	})
 	if err != nil {
 		meta.LastError = err.Error()
+		if api.IsRefused(err) {
+			// Refused for good: not resent by this version (the app shows why).
+			meta.RefusedAt = r.Now().UTC()
+			meta.RefusedBy = r.Version
+			r.Log.Warn("batch refused; not sending it again", "session", meta.ID, "err", err)
+		}
 		_ = r.Sessions.Save(meta)
 		return nil, err
 	}
@@ -382,7 +395,7 @@ func (r *Runner) SendPending(ctx context.Context, skip string) error {
 	}
 	var errs []error
 	for _, m := range pending {
-		if m.ID == skip {
+		if m.ID == skip || m.Refused(r.Version) {
 			continue
 		}
 		if _, err := r.Finish(ctx, m.ID); err != nil {

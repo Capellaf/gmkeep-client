@@ -22,10 +22,24 @@ const VersionHeader = "X-GMKeep-Client-Version"
 
 // Stable error codes returned by the API.
 const (
-	CodeInvalidToken  = "invalid_token"
-	CodeInvalidCode   = "invalid_code"
-	CodeSessionClosed = "session_closed"
+	CodeInvalidToken       = "invalid_token"
+	CodeInvalidCode        = "invalid_code"
+	CodeSessionClosed      = "session_closed"
+	CodeInvalidBody        = "invalid_body"
+	CodeModeMismatch       = "mode_mismatch"
+	CodeSessionNotFound    = "session_not_found"
+	CodeSessionOtherDevice = "session_other_device"
 )
+
+// refusedCodes are answers to an import that sending the same batch again
+// will never change: the server refused this reading for good.
+var refusedCodes = map[string]bool{
+	CodeInvalidBody:        true,
+	CodeModeMismatch:       true,
+	CodeSessionClosed:      true,
+	CodeSessionNotFound:    true,
+	CodeSessionOtherDevice: true,
+}
 
 // Error is a non-2xx answer from the API.
 type Error struct {
@@ -70,6 +84,13 @@ func IsRetryable(err error) bool {
 		return apiErr.Retryable()
 	}
 	return !errors.Is(err, context.Canceled)
+}
+
+// IsRefused reports whether the server refused a reading for good (a 4xx with
+// one of the refusal codes): the client stops resending it.
+func IsRefused(err error) bool {
+	var apiErr *Error
+	return errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && refusedCodes[apiErr.Code]
 }
 
 // HasCode reports whether err is an API error with the given code.
@@ -119,9 +140,11 @@ func (c *Client) Pair(ctx context.Context, code, deviceName string) (*PairRespon
 }
 
 // HeartbeatResponse is the answer to Heartbeat. Stop is true when the user
-// stopped the reading in the app.
+// stopped the reading in the app; Cancel too when they cancelled it, and the
+// client then drops what it read instead of sending it.
 type HeartbeatResponse struct {
-	Stop bool `json:"stop"`
+	Stop   bool `json:"stop"`
+	Cancel bool `json:"cancel,omitempty"`
 }
 
 // Counters say how much a ZvZ reading has seen so far; the app shows them

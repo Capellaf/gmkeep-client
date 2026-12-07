@@ -27,6 +27,8 @@ type fakeServer struct {
 	failImports  int
 	importStatus int
 	stopOnBeat   bool
+	cancelOnBeat bool
+	importCode   string
 	beats        int
 	stops        int
 	importCalls  int
@@ -61,7 +63,7 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		json.NewDecoder(r.Body).Decode(&body)
 		f.counters = append(f.counters, body.Counters)
-		json.NewEncoder(w).Encode(map[string]bool{"stop": f.stopOnBeat})
+		json.NewEncoder(w).Encode(map[string]bool{"stop": f.stopOnBeat || f.cancelOnBeat, "cancel": f.cancelOnBeat})
 	case strings.HasSuffix(r.URL.Path, "/live"):
 		if f.failLives > 0 {
 			f.failLives--
@@ -80,6 +82,9 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 		if f.failImports > 0 {
 			f.failImports--
 			w.WriteHeader(f.importStatus)
+			if f.importCode != "" {
+				io.WriteString(w, `{"error":"`+f.importCode+`"}`)
+			}
 			return
 		}
 		if r.Header.Get("Content-Encoding") != "gzip" {
@@ -340,5 +345,47 @@ func TestItemNameAddsEnchantment(t *testing.T) {
 	}
 	if _, ok := itemName(-1); ok {
 		t.Fatal("unknown index must not resolve")
+	}
+}
+
+func TestRecordDropsACancelledReading(t *testing.T) {
+	srv, client := newFakeServer(t)
+	srv.cancelOnBeat = true
+	r, _ := newRunner(t, client)
+	reason, err := r.Record(context.Background(), &store.Meta{ID: "s1", Modes: []string{api.ModeZvZ}}, fakeCapture(1), nil)
+	if err != nil || reason != StoppedByCancel {
+		t.Fatalf("record = %s, %v", reason, err)
+	}
+	if _, err := r.Sessions.Load("s1"); err == nil {
+		t.Fatal("cancelled session still on disk")
+	}
+	if pending, _ := r.Sessions.Pending(); len(pending) != 0 {
+		t.Fatalf("pending = %+v", pending)
+	}
+}
+
+func TestRefusedBatchIsNotResentByTheSameVersion(t *testing.T) {
+	srv, client := newFakeServer(t)
+	srv.failImports = 1
+	srv.importStatus = http.StatusUnprocessableEntity
+	srv.importCode = api.CodeModeMismatch
+	r, _ := newRunner(t, client)
+	if _, err := r.Sessions.Create(&store.Meta{ID: "s1", StoppedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SendPending(context.Background(), ""); !api.IsRefused(err) {
+		t.Fatalf("err = %v", err)
+	}
+	m, _ := r.Sessions.Load("s1")
+	if m.RefusedAt.IsZero() || m.RefusedBy != "1.2.3" || !m.Refused("1.2.3") {
+		t.Fatalf("meta = %+v", m)
+	}
+	// The same version skips it; a newer one tries once more (and here it gets in).
+	if err := r.SendPending(context.Background(), ""); err != nil || srv.importCalls != 1 {
+		t.Fatalf("resent: calls=%d err=%v", srv.importCalls, err)
+	}
+	r.Version = "1.2.4"
+	if err := r.SendPending(context.Background(), ""); err != nil || srv.importCalls != 2 || len(srv.imports) != 1 {
+		t.Fatalf("newer version: calls=%d imports=%d err=%v", srv.importCalls, len(srv.imports), err)
 	}
 }

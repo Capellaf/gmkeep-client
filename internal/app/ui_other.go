@@ -39,5 +39,6 @@ func (consoleUI) StartTray(tip string, onStop func()) (Tray, error) {
 
 type consoleTray struct{}
 
-func (consoleTray) SetTip(tip string) { fmt.Println(tip) }
-func (consoleTray) Close()            {}
+func (consoleTray) SetTip(tip string)        { fmt.Println(tip) }
+func (consoleTray) Notify(title, msg string) { fmt.Println(title + ": " + msg) }
+func (consoleTray) Close()                   {}
