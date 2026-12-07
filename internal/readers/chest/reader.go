@@ -41,6 +41,11 @@ type Reader struct {
 	tabs      map[string]tabInfo // guild tab GUID -> where it is
 	items     map[int64]item     // item object id -> item
 	snapshots map[string]api.ChestSnapshot
+
+	// OnVault, when set, gets every guild chest header as soon as it is read.
+	OnVault func(api.Vault)
+	// OnTab, when set, gets every guild tab as soon as it is opened.
+	OnTab func(api.ChestSnapshot)
 }
 
 var _ protocol.Reader = (*Reader)(nil)
@@ -78,12 +83,18 @@ func (r *Reader) guildVaultInfo(m protocol.Message) {
 	location, _ := m.Params[1].(string)
 	guids, _ := m.Params[2].([]byte)
 	names, _ := m.Params[3].([]string)
+	vault := api.Vault{Location: location, Tabs: []api.VaultTab{}}
 	for i := 0; (i+1)*guidLen <= len(guids); i++ {
 		t := tabInfo{location: location}
 		if i < len(names) {
 			t.name = names[i]
 		}
-		r.tabs[string(guids[i*guidLen:(i+1)*guidLen])] = t
+		guid := guids[i*guidLen : (i+1)*guidLen]
+		r.tabs[string(guid)] = t
+		vault.Tabs = append(vault.Tabs, api.VaultTab{GameTabID: guidString(guid), Name: t.name})
+	}
+	if r.OnVault != nil && len(vault.Tabs) > 0 {
+		r.OnVault(vault)
 	}
 }
 
@@ -164,6 +175,9 @@ func (r *Reader) attach(m protocol.Message) {
 	}
 	snap.TotalValue = total / valueScale
 	r.snapshots[tab.location+"|"+snap.GameTabID] = snap
+	if r.OnTab != nil {
+		r.OnTab(snap)
+	}
 }
 
 // Contribute adds the chests part to the batch: one snapshot per tab, the

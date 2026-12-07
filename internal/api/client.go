@@ -124,10 +124,22 @@ type HeartbeatResponse struct {
 	Stop bool `json:"stop"`
 }
 
-// Heartbeat tells the app the session is still reading.
-func (c *Client) Heartbeat(ctx context.Context, sessionID string) (*HeartbeatResponse, error) {
+// Counters say how much a ZvZ reading has seen so far; the app shows them
+// while the data stays on the PC.
+type Counters struct {
+	LootSeen     int `json:"loot_seen"`
+	DeathsSeen   int `json:"deaths_seen"`
+	MeterPlayers int `json:"meter_players"`
+}
+
+// Heartbeat tells the app the session is still reading. counters is nil when
+// the session has nothing to count.
+func (c *Client) Heartbeat(ctx context.Context, sessionID string, counters *Counters) (*HeartbeatResponse, error) {
 	var out HeartbeatResponse
-	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "heartbeat"), struct{}{}, nil, &out); err != nil {
+	body := struct {
+		Counters *Counters `json:"counters,omitempty"`
+	}{counters}
+	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "heartbeat"), body, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -138,25 +150,76 @@ func (c *Client) Stop(ctx context.Context, sessionID string) error {
 	return c.do(ctx, http.MethodPost, sessionPath(sessionID, "stop"), struct{}{}, nil, nil)
 }
 
+// PhaseChestLive is the phase of a chests session started by the app after a
+// ZvZ reading: the guild chest goes to the app as soon as it is seen.
+const PhaseChestLive = "chest_live"
+
+// Next is a session the client should start right after an import.
+type Next struct {
+	SessionID string `json:"session_id"`
+	Phase     string `json:"phase"`
+}
+
+// ImportResponse is the answer to Import.
+type ImportResponse struct {
+	Status string `json:"status"`
+	Next   *Next  `json:"next,omitempty"`
+}
+
 // Import sends the sealed batch, gzip-compressed. The server ignores a batch
 // whose import_hash it already has, so resending is safe.
-func (c *Client) Import(ctx context.Context, b *Batch) error {
+func (c *Client) Import(ctx context.Context, b *Batch) (*ImportResponse, error) {
 	if b.ImportHash == "" {
-		return errors.New("gmkeep api: batch not sealed")
+		return nil, errors.New("gmkeep api: batch not sealed")
 	}
 	raw, err := json.Marshal(b)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var gz bytes.Buffer
 	zw := gzip.NewWriter(&gz)
 	if _, err := zw.Write(raw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := zw.Close(); err != nil {
-		return err
+		return nil, err
 	}
-	return c.do(ctx, http.MethodPost, sessionPath(b.SessionID, "import"), gz.Bytes(), map[string]string{"Content-Encoding": "gzip"}, nil)
+	var out ImportResponse
+	if err := c.do(ctx, http.MethodPost, sessionPath(b.SessionID, "import"), gz.Bytes(), map[string]string{"Content-Encoding": "gzip"}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Vault is the header of a guild chest: where it is and its tabs.
+type Vault struct {
+	Location string     `json:"location"`
+	Tabs     []VaultTab `json:"tabs"`
+}
+
+// VaultTab is one tab of a guild chest header.
+type VaultTab struct {
+	GameTabID string `json:"game_tab_id"`
+	Name      string `json:"name"`
+}
+
+// LiveVault sends a guild chest header seen in the chest_live phase.
+func (c *Client) LiveVault(ctx context.Context, sessionID string, v Vault) error {
+	body := struct {
+		Kind string `json:"kind"`
+		Vault
+	}{"vault", v}
+	return c.do(ctx, http.MethodPost, sessionPath(sessionID, "live"), body, nil, nil)
+}
+
+// LiveTab sends a guild tab opened in the chest_live phase, in the same shape
+// as a tab of the import.
+func (c *Client) LiveTab(ctx context.Context, sessionID string, s ChestSnapshot) error {
+	body := struct {
+		Kind string `json:"kind"`
+		ChestSnapshot
+	}{"tab", s}
+	return c.do(ctx, http.MethodPost, sessionPath(sessionID, "live"), body, nil, nil)
 }
 
 // VersionInfo is the answer to Version.

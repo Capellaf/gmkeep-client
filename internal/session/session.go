@@ -1,7 +1,9 @@
 // Package session runs one reading: it records the game traffic to the
-// session folder, sends a heartbeat every minute, and when the reading stops
-// it runs the readers, builds the batch and sends it, retrying with a growing
-// wait. A batch that could not be sent goes on the next start.
+// session folder, sends a heartbeat every minute with what the ZvZ readers
+// have counted, and when the reading stops it runs the readers, builds the
+// batch and sends it, retrying with a growing wait. A batch that could not be
+// sent goes on the next start. After a ZvZ reading the app may hand over a
+// chest_live session, run by ChestLive.
 package session
 
 import (
@@ -12,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Capellaf/gmkeep-client/internal/api"
@@ -26,9 +29,11 @@ import (
 
 // API is the part of the GMKeep API a session uses.
 type API interface {
-	Heartbeat(ctx context.Context, sessionID string) (*api.HeartbeatResponse, error)
+	Heartbeat(ctx context.Context, sessionID string, counters *api.Counters) (*api.HeartbeatResponse, error)
 	Stop(ctx context.Context, sessionID string) error
-	Import(ctx context.Context, b *api.Batch) error
+	Import(ctx context.Context, b *api.Batch) (*api.ImportResponse, error)
+	LiveVault(ctx context.Context, sessionID string, v api.Vault) error
+	LiveTab(ctx context.Context, sessionID string, s api.ChestSnapshot) error
 }
 
 // StartCapture starts the passive capture, calling handle for every game
@@ -43,6 +48,7 @@ const (
 	StoppedByApp    StopReason = "app"    // heartbeat answered stop
 	StoppedByServer StopReason = "server" // token revoked or session closed
 	StoppedByExit   StopReason = "exit"   // the context ended (program closing)
+	StoppedByIdle   StopReason = "idle"   // chest_live: no new tab for LiveIdle
 )
 
 // Runner runs sessions. Zero values of the optional fields get defaults.
@@ -57,6 +63,8 @@ type Runner struct {
 	MaxAttempts    int           // sends per start; default 6
 	FirstBackoff   time.Duration // default 2 s, doubles each try
 	MaxBackoff     time.Duration // default 2 min
+	LiveBeatEvery  time.Duration // chest_live heartbeat; default 5 s
+	LiveIdle       time.Duration // chest_live ends with no new tab; default 30 min
 	Now            func() time.Time
 	Sleep          func(ctx context.Context, d time.Duration) error
 	// Readers returns the readers for the session modes; default ReadersFor.
@@ -81,6 +89,12 @@ func (r *Runner) defaults() {
 	}
 	if r.MaxBackoff <= 0 {
 		r.MaxBackoff = 2 * time.Minute
+	}
+	if r.LiveBeatEvery <= 0 {
+		r.LiveBeatEvery = 5 * time.Second
+	}
+	if r.LiveIdle <= 0 {
+		r.LiveIdle = 30 * time.Minute
 	}
 	if r.Now == nil {
 		r.Now = time.Now
@@ -143,14 +157,16 @@ func (r *Runner) Record(ctx context.Context, meta *store.Meta, start StartCaptur
 		return "", err
 	}
 	defer raw.Close()
+	count := r.newCounter(meta.Modes)
 	if err := start(func(ts time.Time, from string, payload []byte) {
 		_ = raw.Write(ts, from, payload)
+		count.feed(ts, payload)
 	}); err != nil {
 		return "", fmt.Errorf("start capture: %w", err)
 	}
 	r.Log.Info("session recording", "session", meta.ID, "modes", meta.Modes)
 
-	reason := r.waitStop(ctx, meta.ID, raw, stop)
+	reason := r.waitStop(ctx, meta.ID, raw, count, stop)
 	if err := raw.Close(); err != nil {
 		r.Log.Warn("close raw capture", "session", meta.ID, "err", err)
 	}
@@ -159,7 +175,7 @@ func (r *Runner) Record(ctx context.Context, meta *store.Meta, start StartCaptur
 	return reason, r.Sessions.Save(meta)
 }
 
-func (r *Runner) waitStop(ctx context.Context, id string, raw *protocol.RawWriter, stop <-chan struct{}) StopReason {
+func (r *Runner) waitStop(ctx context.Context, id string, raw *protocol.RawWriter, count *counter, stop <-chan struct{}) StopReason {
 	beat := time.NewTicker(r.HeartbeatEvery)
 	defer beat.Stop()
 	flush := time.NewTicker(r.FlushEvery)
@@ -176,7 +192,7 @@ func (r *Runner) waitStop(ctx context.Context, id string, raw *protocol.RawWrite
 			}
 		case <-beat.C:
 			hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			res, err := r.API.Heartbeat(hctx, id)
+			res, err := r.API.Heartbeat(hctx, id, count.counters())
 			cancel()
 			switch {
 			case err == nil && res.Stop:
@@ -191,16 +207,72 @@ func (r *Runner) waitStop(ctx context.Context, id string, raw *protocol.RawWrite
 	}
 }
 
+// counter decodes the traffic of a ZvZ reading as it comes and counts what
+// its readers saw, for the heartbeat. The data itself stays on the PC.
+type counter struct {
+	mu      sync.Mutex
+	dec     *protocol.Decoder
+	readers []protocol.Reader
+}
+
+// newCounter returns a counter for the ZvZ readers of modes, or nil when the
+// session has none.
+func (r *Runner) newCounter(modes []string) *counter {
+	c := &counter{}
+	for _, rd := range r.Readers(modes) {
+		if rd.Mode() == api.ModeZvZ {
+			c.readers = append(c.readers, rd)
+		}
+	}
+	if len(c.readers) == 0 {
+		return nil
+	}
+	c.dec = protocol.NewDecoder(func(m protocol.Message) {
+		for _, rd := range c.readers {
+			rd.Handle(m)
+		}
+	})
+	return c
+}
+
+func (c *counter) feed(ts time.Time, payload []byte) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.dec.Feed(ts, payload)
+	c.mu.Unlock()
+}
+
+// counters returns what the readers saw so far, or nil without ZvZ readers.
+func (c *counter) counters() *api.Counters {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := api.NewBatch("", "", nil, time.Time{}, time.Time{})
+	for _, rd := range c.readers {
+		rd.Contribute(b)
+	}
+	out := &api.Counters{LootSeen: len(b.Loot), DeathsSeen: len(b.Deaths)}
+	if b.Meter != nil {
+		out.MeterPlayers = len(b.Meter.Players)
+	}
+	return out
+}
+
 // Finish tells the app the reading stopped, builds the batch if needed and
-// sends it. The batch stays pending when sending fails.
-func (r *Runner) Finish(ctx context.Context, id string) error {
+// sends it. The batch stays pending when sending fails. It returns the
+// session the app asks to start next, if any.
+func (r *Runner) Finish(ctx context.Context, id string) (*api.Next, error) {
 	r.defaults()
 	meta, err := r.Sessions.Load(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !meta.Pending() {
-		return nil
+		return nil, nil
 	}
 	if meta.StoppedAt.IsZero() {
 		// The program ended while recording: stop at the last packet written.
@@ -209,7 +281,7 @@ func (r *Runner) Finish(ctx context.Context, id string) error {
 			meta.StoppedAt = st.ModTime().UTC()
 		}
 		if err := r.Sessions.Save(meta); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := r.retry(ctx, "stop", func(c context.Context) error { return r.API.Stop(c, id) }); err != nil {
@@ -220,7 +292,7 @@ func (r *Runner) Finish(ctx context.Context, id string) error {
 		b, err = r.Build(meta)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return r.send(ctx, meta, b)
 }
@@ -251,20 +323,27 @@ func (r *Runner) Build(meta *store.Meta) (*api.Batch, error) {
 	return b, r.Sessions.Save(meta)
 }
 
-func (r *Runner) send(ctx context.Context, meta *store.Meta, b *api.Batch) error {
+func (r *Runner) send(ctx context.Context, meta *store.Meta, b *api.Batch) (*api.Next, error) {
+	var res *api.ImportResponse
 	err := r.retry(ctx, "import", func(c context.Context) error {
 		meta.Attempts++
-		return r.API.Import(c, b)
+		var err error
+		res, err = r.API.Import(c, b)
+		return err
 	})
 	if err != nil {
 		meta.LastError = err.Error()
 		_ = r.Sessions.Save(meta)
-		return err
+		return nil, err
 	}
 	meta.SentAt = r.Now().UTC()
 	meta.LastError = ""
 	r.Log.Info("batch sent", "session", meta.ID, "import_hash", b.ImportHash)
-	return r.Sessions.Save(meta)
+	var next *api.Next
+	if res != nil {
+		next = res.Next
+	}
+	return next, r.Sessions.Save(meta)
 }
 
 // retry calls fn until it succeeds, fails for good, or MaxAttempts is reached,
@@ -306,7 +385,7 @@ func (r *Runner) SendPending(ctx context.Context, skip string) error {
 		if m.ID == skip {
 			continue
 		}
-		if err := r.Finish(ctx, m.ID); err != nil {
+		if _, err := r.Finish(ctx, m.ID); err != nil {
 			errs = append(errs, fmt.Errorf("session %s: %w", m.ID, err))
 			var up *api.UpgradeError
 			if errors.As(err, &up) || api.HasCode(err, api.CodeInvalidToken) || ctx.Err() != nil {

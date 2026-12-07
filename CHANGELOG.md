@@ -3,6 +3,12 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.2.0
+
+- Durante a leitura, o GMKeep mostra quantos loots, mortes e jogadores no meter o cliente já viu.
+- Depois de parar a leitura da ZvZ, o cliente continua aberto para você abrir o baú da guild e conferir o loot: as
+  abas e o conteúdo do baú da guild vão na hora para o GMKeep. O banco pessoal nunca sai do PC.
+
 ## 0.1.2
 
 - "Conectar este PC" abre o cliente pelo link já com o código e conecta sozinho, sem digitar.

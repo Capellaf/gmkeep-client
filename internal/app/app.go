@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Capellaf/gmkeep-client/internal/api"
@@ -168,31 +170,26 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 		}
 	}()
 
-	stop := make(chan struct{})
-	stopOnce := func() {
-		select {
-		case <-stop:
-		default:
-			close(stop)
-		}
-	}
+	stop, stopOnce := stopChan()
 	tray, err := a.opts.UI.StartTray("GMKeep: lendo o jogo", stopOnce)
 	if err != nil {
 		a.log.Warn("tray", "err", err)
+		tray = nil
 	} else {
-		defer tray.Close()
 		go func() {
 			if n := a.checkUpdate(ctx, a.client); n != nil {
 				tray.SetTip("GMKeep: lendo o jogo · versão " + n.Latest + " disponível")
 			}
 		}()
 	}
+	defer func() {
+		if tray != nil {
+			tray.Close()
+		}
+	}()
 
 	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
-	start := func(h capture.Handler) error {
-		_, err := capture.OpenRawSocket(protocol.GamePort, func() capture.Handler { return h })
-		return err
-	}
+	start := sharedCapture()
 	meta := &store.Meta{ID: link.SessionID, Modes: link.Modes, BaseURL: a.opts.BaseURL, StartedAt: time.Now().UTC()}
 	reason, err := runner.Record(ctx, meta, start, stop)
 	if err != nil {
@@ -204,7 +201,65 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 	if reason == session.StoppedByExit {
 		return nil // sent on the next start
 	}
-	return a.handleAuth(runner.Finish(context.WithoutCancel(ctx), link.SessionID))
+	next, err := runner.Finish(context.WithoutCancel(ctx), link.SessionID)
+	if err != nil {
+		return a.handleAuth(err)
+	}
+	if next == nil || next.Phase != api.PhaseChestLive || next.SessionID == "" {
+		return nil
+	}
+
+	// The app asks to compare the loot with the guild chest: keep reading in
+	// the same elevated process, with a new tray whose "Parar leitura" ends it.
+	if tray != nil {
+		tray.Close()
+		tray = nil
+	}
+	liveStop, liveStopOnce := stopChan()
+	if t, err := a.opts.UI.StartTray("GMKeep: abra o baú da guild", liveStopOnce); err != nil {
+		a.log.Warn("tray", "err", err)
+	} else {
+		tray = t
+	}
+	reason, err = runner.ChestLive(ctx, next.SessionID, start, liveStop)
+	if err != nil {
+		return err
+	}
+	a.log.Info("chest live ended", "session", next.SessionID, "reason", reason)
+	return nil
+}
+
+// stopChan returns a channel and a function that closes it once.
+func stopChan() (<-chan struct{}, func()) {
+	stop := make(chan struct{})
+	var once sync.Once
+	return stop, func() { once.Do(func() { close(stop) }) }
+}
+
+// sharedCapture opens the game capture on the first start and only switches
+// the handler on later ones, so the chest_live phase reads the same capture
+// as the reading before it.
+func sharedCapture() session.StartCapture {
+	var current atomic.Pointer[capture.Handler]
+	var mu sync.Mutex
+	opened := false
+	return func(h capture.Handler) error {
+		current.Store(&h)
+		mu.Lock()
+		defer mu.Unlock()
+		if opened {
+			return nil
+		}
+		_, err := capture.OpenRawSocket(protocol.GamePort, func() capture.Handler {
+			return func(ts time.Time, from string, payload []byte) {
+				if h := current.Load(); h != nil {
+					(*h)(ts, from, payload)
+				}
+			}
+		})
+		opened = err == nil
+		return err
+	}
 }
 
 // checkUpdate looks for a newer client version; failures are only logged.

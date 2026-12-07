@@ -31,6 +31,10 @@ type fakeServer struct {
 	stops        int
 	importCalls  int
 	imports      map[string]api.Batch
+	next         *api.Next
+	counters     []*api.Counters
+	lives        []map[string]any
+	failLives    int
 }
 
 func newFakeServer(t *testing.T) (*fakeServer, *api.Client) {
@@ -52,7 +56,22 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/heartbeat"):
 		f.beats++
+		var body struct {
+			Counters *api.Counters `json:"counters"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		f.counters = append(f.counters, body.Counters)
 		json.NewEncoder(w).Encode(map[string]bool{"stop": f.stopOnBeat})
+	case strings.HasSuffix(r.URL.Path, "/live"):
+		if f.failLives > 0 {
+			f.failLives--
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.lives = append(f.lives, body)
+		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(r.URL.Path, "/stop"):
 		f.stops++
 		w.WriteHeader(http.StatusNoContent)
@@ -80,7 +99,7 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 		if _, seen := f.imports[b.ImportHash]; !seen {
 			f.imports[b.ImportHash] = b
 		}
-		json.NewEncoder(w).Encode(map[string]string{"status": "imported"})
+		json.NewEncoder(w).Encode(api.ImportResponse{Status: "imported", Next: f.next})
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -149,7 +168,7 @@ func TestRecordStopsWhenAppAnswersStopAndSendsBatch(t *testing.T) {
 	if err != nil || reason != StoppedByApp {
 		t.Fatalf("record = %s, %v", reason, err)
 	}
-	if err := r.Finish(context.Background(), "s1"); err != nil {
+	if _, err := r.Finish(context.Background(), "s1"); err != nil {
 		t.Fatal(err)
 	}
 	if srv.stops != 1 || len(srv.imports) != 1 {
@@ -168,7 +187,7 @@ func TestRecordStopsWhenAppAnswersStopAndSendsBatch(t *testing.T) {
 		t.Fatalf("meta = %+v", m)
 	}
 	// Finishing again sends nothing.
-	if err := r.Finish(context.Background(), "s1"); err != nil || srv.importCalls != 1 {
+	if _, err := r.Finish(context.Background(), "s1"); err != nil || srv.importCalls != 1 {
 		t.Fatalf("second finish: calls=%d err=%v", srv.importCalls, err)
 	}
 }
@@ -200,7 +219,7 @@ func TestSendQueueRetriesWithGrowingWaitAndIsIdempotent(t *testing.T) {
 
 	// The server is down for longer than one start: the batch stays pending.
 	srv.failImports = 10
-	if err := r.Finish(context.Background(), "s1"); err == nil {
+	if _, err := r.Finish(context.Background(), "s1"); err == nil {
 		t.Fatal("finish succeeded with the server down")
 	}
 	if got := *waits; len(got) != 3 || got[0] != time.Second || got[1] != 2*time.Second || got[2] != 3*time.Second {
@@ -229,7 +248,7 @@ func TestSendQueueRetriesWithGrowingWaitAndIsIdempotent(t *testing.T) {
 	}
 
 	// Sending the same batch again (for example, after a lost answer) does not duplicate it.
-	if err := client.Import(context.Background(), first); err != nil {
+	if _, err := client.Import(context.Background(), first); err != nil {
 		t.Fatal(err)
 	}
 	if len(srv.imports) != 1 {
@@ -248,7 +267,7 @@ func TestFinishDoesNotRetryRefusedImport(t *testing.T) {
 	if _, err := r.Sessions.Create(&store.Meta{ID: "s1", StoppedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Finish(context.Background(), "s1"); err == nil {
+	if _, err := r.Finish(context.Background(), "s1"); err == nil {
 		t.Fatal("expected error")
 	}
 	if srv.importCalls != 1 || len(*waits) != 0 {

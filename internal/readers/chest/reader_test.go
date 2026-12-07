@@ -287,3 +287,29 @@ func TestIgnoresUnknownTabsAndNonEvents(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestHooksGetGuildHeaderAndTabsOnly(t *testing.T) {
+	var vaults []api.Vault
+	var tabs []api.ChestSnapshot
+	r := New()
+	r.OnVault = func(v api.Vault) { vaults = append(vaults, v) }
+	r.OnTab = func(s api.ChestSnapshot) { tabs = append(tabs, s) }
+	for _, m := range readSamples(t, "../../../testdata/chest/banco-pessoal.jsonl") {
+		r.Handle(m)
+	}
+	if len(vaults) != 0 || len(tabs) != 0 {
+		t.Fatalf("personal bank sent: vaults=%+v tabs=%+v", vaults, tabs)
+	}
+	for _, m := range readSamples(t, "../../../testdata/chest/ilha-guild-e-banco.jsonl") {
+		r.Handle(m)
+	}
+	if len(vaults) != 1 || len(vaults[0].Tabs) != 4 || !strings.Contains(vaults[0].Location, "@@ISLAND@") {
+		t.Fatalf("vaults = %+v", vaults)
+	}
+	if v := vaults[0].Tabs[0]; v.Name != "LEVAR PARA  HO" || len(v.GameTabID) != 36 {
+		t.Fatalf("first tab = %+v", v)
+	}
+	if len(tabs) != 3 {
+		t.Fatalf("want 3 guild tabs, got %d", len(tabs))
+	}
+}
