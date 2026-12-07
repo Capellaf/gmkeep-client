@@ -27,12 +27,20 @@ const (
 type player struct{ name, guild string }
 
 type totals struct {
-	guild                        string
+	guild, weapon                string
 	damage, healing, damageTaken float64
 }
 
 // Reader is the meter reader.
 type Reader struct {
+	// ItemName turns a game item index into its unique name
+	// ("T8_2H_HOLYSTAFF@1"). Without it, no weapon is sent.
+	ItemName func(index int) (string, bool)
+
+	// weapons is the main weapon last seen per player name (evNewCharacter
+	// [40][0], the mainhand slot of the equipment).
+	weapons map[string]string
+
 	// players maps the objectIds of the current map to players. The game
 	// reuses objectIds per map, so it is cleared on every opJoin.
 	players map[int64]player
@@ -47,6 +55,7 @@ var _ protocol.Reader = (*Reader)(nil)
 func New() *Reader {
 	return &Reader{
 		players: map[int64]player{},
+		weapons: map[string]string{},
 		seen:    map[string]struct{}{},
 		totals:  map[string]*totals{},
 	}
@@ -54,6 +63,9 @@ func New() *Reader {
 
 // Mode returns the session mode that turns this reader on.
 func (*Reader) Mode() string { return api.ModeZvZ }
+
+// Part says this is the meter part of the ZvZ (link "only=meter").
+func (*Reader) Part() string { return api.PartMeter }
 
 // Handle receives one decoded message.
 func (r *Reader) Handle(m protocol.Message) {
@@ -69,6 +81,7 @@ func (r *Reader) Handle(m protocol.Message) {
 		if id, ok := intParam(p, 0); ok {
 			r.name(id, strParam(p, 1), strParam(p, 8))
 		}
+		r.weapon(strParam(p, 1), listParam(p, 40))
 	case m.Code == evHealthUpdate:
 		target, ok := intParam(p, 0)
 		if !ok {
@@ -89,6 +102,17 @@ func (r *Reader) Handle(m protocol.Message) {
 		for i, d := range deltas {
 			r.change(target, int64(at.at(i)), d, int64(causers.at(i)), i < len(causers), int64(spells.at(i)))
 		}
+	}
+}
+
+// weapon keeps the mainhand of a player's equipment ([40]: mainhand, offhand,
+// head, armor, shoes, bag, cape, mount, ...; 0 when empty).
+func (r *Reader) weapon(name string, equipment nums) {
+	if name == "" || r.ItemName == nil || len(equipment) == 0 || equipment[0] <= 0 {
+		return
+	}
+	if id, ok := r.ItemName(int(equipment[0])); ok {
+		r.weapons[name] = id
 	}
 }
 
@@ -166,11 +190,12 @@ func (r *Reader) Contribute(b *api.Batch) {
 	m := &api.Meter{Players: []api.MeterPlayer{}, EventsHashes: append([]string{}, r.hashes...)}
 	for name, t := range r.totals {
 		m.Players = append(m.Players, api.MeterPlayer{
-			Name:        name,
-			GuildName:   t.guild,
-			Damage:      int64(math.Round(t.damage)),
-			Healing:     int64(math.Round(t.healing)),
-			DamageTaken: int64(math.Round(t.damageTaken)),
+			Name:         name,
+			GuildName:    t.guild,
+			WeaponItemID: r.weapons[name],
+			Damage:       int64(math.Round(t.damage)),
+			Healing:      int64(math.Round(t.healing)),
+			DamageTaken:  int64(math.Round(t.damageTaken)),
 		})
 	}
 	sort.Slice(m.Players, func(i, j int) bool { return m.Players[i].Name < m.Players[j].Name })

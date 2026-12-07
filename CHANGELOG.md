@@ -3,6 +3,15 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.3.0
+
+- Loot logger e meter avulsos: ligados pelo Logger do GMKeep, o cliente lê só o que foi pedido (o loot, o meter ou os
+  dois).
+- "Ler o baú agora" no GMKeep abre o cliente direto na leitura do baú da guild, para comparar o loot quando quiser.
+- O loot logger passa a contar os itens tirados de baú de castelo, de outpost e de baú de loot do mundo, além dos de
+  corpo. Baú da guild, banco e baú de casa continuam de fora.
+- O meter manda a arma principal de cada jogador que o cliente viu (menos a sua).
+
 ## 0.2.1
 
 - Leitura que o GMKeep recusa (formato ou sessão inválida) deixa de ser reenviada toda vez que o cliente abre; uma versão

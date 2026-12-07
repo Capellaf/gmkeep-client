@@ -108,15 +108,40 @@ func (r *Runner) defaults() {
 	}
 }
 
-// ReadersFor returns the readers turned on by the session modes.
+// A ZvZ reader that is one part of the ZvZ (loot or meter) says which; with
+// "only" in the link, the other parts stay off (ADR 0114 §3).
+type partReader interface{ Part() string }
+
+// ReaderModes is what turns the readers of a session on: its modes and, when
+// the link narrowed the ZvZ to some parts, those parts in place of "zvz".
+func ReaderModes(meta *store.Meta) []string {
+	if len(meta.Only) == 0 {
+		return meta.Modes
+	}
+	var out []string
+	for _, m := range meta.Modes {
+		if m != api.ModeZvZ {
+			out = append(out, m)
+		}
+	}
+	return append(out, meta.Only...)
+}
+
+// ReadersFor returns the readers turned on by the session modes (or parts).
 func ReadersFor(modes []string) []protocol.Reader {
 	lr := loot.New()
 	lr.ItemName = itemName
-	all := []protocol.Reader{chest.New(), lr, meter.New()}
+	mr := meter.New()
+	mr.ItemName = itemName
+	all := []protocol.Reader{chest.New(), lr, mr}
 	var out []protocol.Reader
 	for _, rd := range all {
+		part := ""
+		if p, ok := rd.(partReader); ok {
+			part = p.Part()
+		}
 		for _, m := range modes {
-			if rd.Mode() == m {
+			if rd.Mode() == m || (part != "" && part == m) {
 				out = append(out, rd)
 				break
 			}
@@ -158,14 +183,14 @@ func (r *Runner) Record(ctx context.Context, meta *store.Meta, start StartCaptur
 		return "", err
 	}
 	defer raw.Close()
-	count := r.newCounter(meta.Modes)
+	count := r.newCounter(ReaderModes(meta))
 	if err := start(func(ts time.Time, from string, payload []byte) {
 		_ = raw.Write(ts, from, payload)
 		count.feed(ts, payload)
 	}); err != nil {
 		return "", fmt.Errorf("start capture: %w", err)
 	}
-	r.Log.Info("session recording", "session", meta.ID, "modes", meta.Modes)
+	r.Log.Info("session recording", "session", meta.ID, "modes", meta.Modes, "only", meta.Only)
 
 	reason := r.waitStop(ctx, meta.ID, raw, count, stop)
 	if err := raw.Close(); err != nil {
@@ -307,7 +332,7 @@ func (r *Runner) Finish(ctx context.Context, id string) (*api.Next, error) {
 // Build runs the session readers over the raw capture and keeps the sealed batch.
 func (r *Runner) Build(meta *store.Meta) (*api.Batch, error) {
 	r.defaults()
-	readers := r.Readers(meta.Modes)
+	readers := r.Readers(ReaderModes(meta))
 	err := protocol.Replay(r.Sessions.RawPath(meta.ID), func(m protocol.Message) {
 		for _, rd := range readers {
 			rd.Handle(m)

@@ -132,3 +132,35 @@ func TestJoinForgetsOldObjectIDs(t *testing.T) {
 		t.Fatalf("players = %+v, want none", m.Players)
 	}
 }
+
+// The mainhand of evNewCharacter [40] goes as the weapon (ADR 0114 §9); the
+// own player (opJoin) has none in the capture, so it goes empty.
+func TestWeaponFromEquipment(t *testing.T) {
+	r := New()
+	r.ItemName = func(index int) (string, bool) {
+		return map[int]string{6982: "T4_MAIN_FIRESTAFF@2"}[index], index == 6982
+	}
+	for _, m := range loadSample(t, "../../../testdata/meter/combate.jsonl") {
+		r.Handle(m)
+	}
+	b := api.NewBatch("s", "v", []string{api.ModeZvZ}, time.Time{}, time.Time{})
+	r.Contribute(b)
+	got := byName(b.Meter)
+	if got["Jogador460"].WeaponItemID != "T4_MAIN_FIRESTAFF@2" {
+		t.Errorf("weapon of Jogador460 = %q", got["Jogador460"].WeaponItemID)
+	}
+	if got["Jogador153"].WeaponItemID != "" {
+		t.Errorf("own weapon = %q, want empty", got["Jogador153"].WeaponItemID)
+	}
+
+	// Without ItemName, no weapon; an empty mainhand (0) keeps none.
+	r = New()
+	r.Handle(protocol.Message{Kind: protocol.Event, Code: evNewCharacter,
+		Params: map[byte]any{0: int64(5), 1: "Ana", 40: []int16{0, 2359}}})
+	r.ItemName = func(int) (string, bool) { return "X", true }
+	r.Handle(protocol.Message{Kind: protocol.Event, Code: evNewCharacter,
+		Params: map[byte]any{0: int64(5), 1: "Ana", 40: []int16{0, 2359}}})
+	if len(r.weapons) != 0 {
+		t.Errorf("weapons = %v, want none", r.weapons)
+	}
+}

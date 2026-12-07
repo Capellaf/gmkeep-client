@@ -28,7 +28,7 @@ anonimizados. Uma mensagem por linha, no formato do log legível do spike:
 | --- | --- | --- |
 | `prata.jsonl` | `evOtherGrabbedLoot` com `[3]=true` (de outros e do próprio) e `evTakeSilver` | Nenhum loot (prata fica de fora) |
 | `morte-e-corpo.jsonl` | `evKnockedDown`, `evDied` e o `evNewLoot` do corpo do mesmo jogador | 1 morte (Jogador485, Guilda201); 1 corpo ligado pelo objectId 614344 |
-| `bau-de-mob.jsonl` | Baú de mob (`evNewLootChest` 13996) aberto; 9 itens movidos para o inventário; prata pega | Nenhum loot (container de `evNewLootChest`, não de `evNewLoot`; prata fora) |
+| `bau-de-mob.jsonl` | Baú de mob (`evNewLootChest` 13996) aberto; 9 itens movidos para o inventário; prata pega | 9 loots de "Baú" (desde o 0.3.0 o baú de loot conta; o `opUseLootChest` marca o baú; prata fora) |
 
 Não há amostra de item pego de corpo nem de `evOtherGrabbedLoot` com `[3]=false`: não apareceram nas capturas
 (pendência em `docs/eventos-loot.md`).

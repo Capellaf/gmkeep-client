@@ -339,6 +339,25 @@ func TestReadersForModes(t *testing.T) {
 	}
 }
 
+func TestReadersForParts(t *testing.T) {
+	meta := &store.Meta{Modes: []string{api.ModeZvZ}, Only: []string{api.PartMeter}}
+	got := ReadersFor(ReaderModes(meta))
+	if len(got) != 1 {
+		t.Fatalf("only meter = %d readers", len(got))
+	}
+	if p, ok := got[0].(partReader); !ok || p.Part() != api.PartMeter {
+		t.Fatalf("only meter = %T", got[0])
+	}
+	meta.Only = []string{api.PartLoot, api.PartMeter}
+	if got := ReadersFor(ReaderModes(meta)); len(got) != 2 {
+		t.Fatalf("loot and meter = %d readers", len(got))
+	}
+	meta.Only = nil
+	if got := ReaderModes(meta); len(got) != 1 || got[0] != api.ModeZvZ {
+		t.Fatalf("no only = %v", got)
+	}
+}
+
 func TestItemNameAddsEnchantment(t *testing.T) {
 	if got, ok := itemName(7470); !ok || got != "T6_MAIN_ARCANESTAFF_UNDEAD@3" {
 		t.Fatalf("itemName(7470) = %q, %v", got, ok)

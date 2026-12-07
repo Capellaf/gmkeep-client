@@ -111,6 +111,31 @@ func TestParseLink(t *testing.T) {
 	}
 }
 
+func TestParseLinkOnlyAndLive(t *testing.T) {
+	l, err := ParseLink("gmkeep://start?session=abc&modes=zvz&only=loot%2Cmeter,loot")
+	if err != nil || !reflect.DeepEqual(l.Modes, []string{api.ModeZvZ}) ||
+		!reflect.DeepEqual(l.Only, []string{api.PartLoot, api.PartMeter}) {
+		t.Fatalf("only link: %+v %v", l, err)
+	}
+	l, err = ParseLink("gmkeep://start?session=abc&modes=zvz")
+	if err != nil || l.Only != nil {
+		t.Fatalf("no only: %+v %v", l, err)
+	}
+	l, err = ParseLink("gmkeep://live?session=abc")
+	if err != nil || l.Action != "live" || l.SessionID != "abc" {
+		t.Fatalf("live link: %+v %v", l, err)
+	}
+	for _, raw := range []string{
+		"gmkeep://start?session=abc&only=chests",
+		"gmkeep://live",
+		"gmkeep://live?session=../x",
+	} {
+		if l, err := ParseLink(raw); err == nil {
+			t.Errorf("%q accepted: %+v", raw, l)
+		}
+	}
+}
+
 func TestDigitsOnlyAndMessages(t *testing.T) {
 	if got := digitsOnly(" 123 456 "); got != "123456" {
 		t.Fatalf("digits = %q", got)

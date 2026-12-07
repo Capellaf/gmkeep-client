@@ -17,6 +17,11 @@ const SchemaVersion = 1
 const (
 	ModeChests = "chests"
 	ModeZvZ    = "zvz"
+	// PartLoot and PartMeter turn on one ZvZ reader only (link "only=", ADR
+	// 0114 §3): the stand-alone loot logger and meter of the app. On the wire
+	// the batch still says ModeZvZ.
+	PartLoot  = "loot"
+	PartMeter = "meter"
 )
 
 // Batch is everything one session sends in its import. Each reader fills its
@@ -67,11 +72,14 @@ type Meter struct {
 
 // MeterPlayer is the total of one player seen by this reader.
 type MeterPlayer struct {
-	Name        string `json:"name"`
-	GuildName   string `json:"guild_name,omitempty"`
-	Damage      int64  `json:"damage"`
-	Healing     int64  `json:"healing"`
-	DamageTaken int64  `json:"damage_taken"`
+	Name      string `json:"name"`
+	GuildName string `json:"guild_name,omitempty"`
+	// WeaponItemID is the main weapon the reader saw on the player
+	// ("T8_2H_HOLYSTAFF@1"); empty when it did not (the own player, ADR 0114 §9).
+	WeaponItemID string `json:"weapon_item_id,omitempty"`
+	Damage       int64  `json:"damage"`
+	Healing      int64  `json:"healing"`
+	DamageTaken  int64  `json:"damage_taken"`
 }
 
 // Loot source kinds (loot_event.source_kind).

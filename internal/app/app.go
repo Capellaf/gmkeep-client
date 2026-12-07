@@ -160,7 +160,32 @@ func (a *App) run(ctx context.Context) error {
 		return errAlreadyReading
 	}
 	defer release()
+	if link.Action == "live" {
+		return a.live(ctx, runner, link)
+	}
 	return a.read(ctx, runner, link)
+}
+
+// live runs the chest phase the app opened after a reading ("Comparar com baú
+// › Ler o baú agora", ADR 0114 §5): no ZvZ, only the guild chest, sent live
+// until "Concluir" on the page, "Parar leitura" in the tray or 30 min idle.
+func (a *App) live(ctx context.Context, runner *session.Runner, link *Link) error {
+	stop, stopOnce := stopChan()
+	tray, err := a.opts.UI.StartTray("GMKeep: abra o baú da guild", stopOnce)
+	if err != nil {
+		a.log.Warn("tray", "err", err)
+		tray = nil
+	} else {
+		tray.Notify("GMKeep", "Abra o baú da guild para comparar o loot.")
+		defer tray.Close()
+	}
+	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
+	reason, err := runner.ChestLive(ctx, link.SessionID, sharedCapture(), stop)
+	if err != nil {
+		return a.handleAuth(err)
+	}
+	a.log.Info("chest live ended", "session", link.SessionID, "reason", reason)
+	return nil
 }
 
 var (
@@ -196,7 +221,13 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 
 	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
 	start := sharedCapture()
-	meta := &store.Meta{ID: link.SessionID, Modes: link.Modes, BaseURL: a.opts.BaseURL, StartedAt: time.Now().UTC()}
+	meta := &store.Meta{
+		ID:        link.SessionID,
+		Modes:     link.Modes,
+		Only:      link.Only,
+		BaseURL:   a.opts.BaseURL,
+		StartedAt: time.Now().UTC(),
+	}
 	reason, err := runner.Record(ctx, meta, start, stop)
 	if err != nil {
 		return err

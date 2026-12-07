@@ -30,8 +30,11 @@ func ValidSessionID(id string) bool { return sessionIDPattern.MatchString(id) }
 
 // Meta is what the client remembers about one session (session.json).
 type Meta struct {
-	ID        string    `json:"id"`
-	Modes     []string  `json:"modes"`
+	ID    string   `json:"id"`
+	Modes []string `json:"modes"`
+	// Only narrows the ZvZ readers to these parts (api.PartLoot,
+	// api.PartMeter); empty runs all of them. The batch keeps Modes.
+	Only      []string  `json:"only,omitempty"`
 	BaseURL   string    `json:"base_url,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	StoppedAt time.Time `json:"stopped_at,omitzero"`

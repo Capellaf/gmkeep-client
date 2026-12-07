@@ -1,7 +1,10 @@
 // Package loot reads loot pick-ups and deaths seen during a ZvZ.
 //
-// The loot log is items only: silver (evOtherGrabbedLoot with [3]=true) and
-// items taken from mob chests stay out. Formats: docs/eventos-loot.md.
+// The loot log is items only: silver (evOtherGrabbedLoot with [3]=true) stays
+// out. Items come from corpses and, since 0.3.0, from loot chests: castle,
+// outpost and the world's loot chests (ADR 0114 §6). A guild vault, a bank or
+// a house chest is no loot chest and never counts. Formats:
+// docs/eventos-loot.md.
 package loot
 
 import (
@@ -19,14 +22,19 @@ import (
 // Game codes this reader uses (internal/codes keeps the names unexported).
 const (
 	opJoin                = 2
+	opTreasureChestUse    = 251 // opTreasureChestUsingStart
+	opUseLootChest        = 253
 	evInventoryPutItem    = 26
 	evNewCharacter        = 29
 	evNewEquipmentItem    = 30
 	evNewSimpleItem       = 32
 	evNewLoot             = 98
 	evAttachItemContainer = 99
+	evNewTreasureChest    = 117
+	evNewMatchLootChest   = 135 // evNewMatchLootChestObject
 	evDied                = 164
 	evOtherGrabbedLoot    = 278
+	evNewLootChest        = 392
 )
 
 // sameLootWindow is how close an own pick-up seen in the inventory and the
@@ -38,7 +46,39 @@ type item struct {
 	quality    *int
 }
 
-type corpseItem struct{ owner, container string }
+// corpseItem is an item lying in a corpse or a loot chest: owner is the dead
+// player or the chest label ("Baú de castelo").
+type corpseItem struct {
+	owner, container string
+	chest            bool
+}
+
+// Labels of a loot chest by its internal name (ADR 0114 §6).
+const (
+	chestCastle  = "Baú de castelo"
+	chestOutpost = "Baú de outpost"
+	chestOther   = "Baú"
+)
+
+// chestLabel names a loot chest from the strings of its spawn event
+// (internal names such as "LOOTCHEST_REGULAR_01"): castle, outpost or other.
+func chestLabel(p map[byte]any) string {
+	label := chestOther
+	for _, v := range p {
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		u := strings.ToUpper(s)
+		switch {
+		case strings.Contains(u, "CASTLE"):
+			return chestCastle
+		case strings.Contains(u, "OUTPOST"):
+			label = chestOutpost
+		}
+	}
+	return label
+}
 
 type seen struct {
 	ev  api.LootEvent
@@ -55,11 +95,13 @@ type Reader struct {
 	self, selfGuild string
 	guilds          map[string]string // player name → guild
 	deadNames       map[string]bool
+	chestNames      map[string]string // internal name of a chest seen → label
 
 	// Valid only in the current map; cleared on opJoin.
 	corpses    map[int64]string // corpse objectId (evNewLoot) → dead player
+	chests     map[int64]string // loot chest objectId → label
 	items      map[int64]item
-	fromCorpse map[int64]corpseItem // item objectId → corpse it lies in
+	fromCorpse map[int64]corpseItem // item objectId → corpse or chest it lies in
 
 	loot     []seen
 	deaths   []api.Death
@@ -70,19 +112,28 @@ var _ protocol.Reader = (*Reader)(nil)
 
 // New returns a loot reader.
 func New() *Reader {
-	r := &Reader{guilds: map[string]string{}, deadNames: map[string]bool{}, deathKey: map[string]bool{}}
+	r := &Reader{
+		guilds:     map[string]string{},
+		deadNames:  map[string]bool{},
+		chestNames: map[string]string{},
+		deathKey:   map[string]bool{},
+	}
 	r.resetMap()
 	return r
 }
 
 func (r *Reader) resetMap() {
 	r.corpses = map[int64]string{}
+	r.chests = map[int64]string{}
 	r.items = map[int64]item{}
 	r.fromCorpse = map[int64]corpseItem{}
 }
 
 // Mode returns the session mode that turns this reader on.
 func (*Reader) Mode() string { return api.ModeZvZ }
+
+// Part says this is the loot part of the ZvZ (link "only=loot").
+func (*Reader) Part() string { return api.PartLoot }
 
 // Handle receives one decoded message.
 func (r *Reader) Handle(m protocol.Message) {
@@ -92,6 +143,16 @@ func (r *Reader) Handle(m protocol.Message) {
 		r.self, r.selfGuild = strParam(p, 2), strParam(p, 58)
 		if r.self != "" {
 			r.guilds[r.self] = r.selfGuild
+		}
+		return
+	}
+	if m.Kind == protocol.Request && m.Code == opUseLootChest {
+		// The own player opening a loot chest ([1] its objectId), also when its
+		// spawn event came before the capture started.
+		if id, ok := intParam(p, 1); ok {
+			if _, known := r.chests[id]; !known {
+				r.chests[id] = chestOther
+			}
 		}
 		return
 	}
@@ -122,20 +183,34 @@ func (r *Reader) Handle(m protocol.Message) {
 			r.corpses[id] = owner
 			r.deadNames[owner] = true
 		}
+	case evNewLootChest, evNewTreasureChest, evNewMatchLootChest:
+		if id, ok := intParam(p, 0); ok {
+			label := chestLabel(p)
+			r.chests[id] = label
+			for _, v := range p {
+				if s, ok := v.(string); ok && s != "" {
+					r.chestNames[s] = label
+				}
+			}
+		}
 	case evAttachItemContainer:
-		// Only a corpse counts; a container of anything else (a mob chest,
-		// a bank tab) is not loot.
+		// A corpse or a loot chest counts; any other container (a guild vault,
+		// a bank tab, a house chest) is not loot.
 		id, _ := intParam(p, 0)
-		owner, ok := r.corpses[id]
-		if !ok {
+		owner, isCorpse := r.corpses[id]
+		label, isChest := r.chests[id]
+		if !isCorpse && !isChest {
 			return
+		}
+		if isChest && !isCorpse {
+			owner = label
 		}
 		container := bytesParam(p, 1)
 		for _, it := range listParam(p, 3) {
 			if it == 0 { // empty slot
 				continue
 			}
-			r.fromCorpse[it] = corpseItem{owner: owner, container: container}
+			r.fromCorpse[it] = corpseItem{owner: owner, container: container, chest: !isCorpse}
 		}
 	case evInventoryPutItem:
 		id, _ := intParam(p, 0)
@@ -148,7 +223,11 @@ func (r *Reader) Handle(m protocol.Message) {
 		if !ok {
 			return
 		}
-		r.add(m.Time, r.self, src.owner, it.index, it.qty, it.quality, true)
+		kind := ""
+		if src.chest {
+			kind = api.LootFromChest
+		}
+		r.add(m.Time, r.self, src.owner, kind, it.index, it.qty, it.quality, true)
 	case evOtherGrabbedLoot:
 		if silver, _ := p[3].(bool); silver {
 			return
@@ -157,23 +236,33 @@ func (r *Reader) Handle(m protocol.Message) {
 		if !ok {
 			return
 		}
-		r.add(m.Time, strParam(p, 2), strParam(p, 1), int(index), int(intOr(p, 5, 1)), nil, false)
+		from, kind := strParam(p, 1), ""
+		if label, ok := r.chestNames[from]; ok {
+			// Taken from a loot chest seen in the map: the label stands for
+			// its internal name, as in the own pick-up of the same item.
+			from, kind = label, api.LootFromChest
+		}
+		r.add(m.Time, strParam(p, 2), from, kind, int(index), int(intOr(p, 5, 1)), nil, false)
 	case evDied:
 		r.died(m.Time, p)
 	}
 }
 
-func (r *Reader) add(ts time.Time, looter, from string, index, qty int, quality *int, own bool) {
+// add keeps one loot; kind "" derives it from the source name.
+func (r *Reader) add(ts time.Time, looter, from, kind string, index, qty int, quality *int, own bool) {
 	if looter == "" {
 		return
 	}
 	id, enchant := r.itemID(index)
+	if kind == "" {
+		kind = r.sourceKind(from)
+	}
 	ev := api.LootEvent{
 		EventHash:   lootHash(looter, id, qty, from, ts),
 		TS:          ts.UTC(),
 		LooterName:  looter,
 		LooterGuild: r.guilds[looter],
-		SourceKind:  r.sourceKind(from),
+		SourceKind:  kind,
 		SourceName:  from,
 		ItemID:      id,
 		Enchant:     enchant,
