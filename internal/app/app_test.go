@@ -27,9 +27,13 @@ func TestInstallCopiesExeAndRegistersLink(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "GMKeep")
 	reg := fakeRegistry{}
 
-	target, err := Install(src, dir, reg)
+	inst, err := Install(src, dir, "0.3.2", reg)
 	if err != nil {
 		t.Fatal(err)
+	}
+	target := inst.Path
+	if inst.Updated || inst.Older != "" {
+		t.Fatalf("first install = %+v", inst)
 	}
 	if target != filepath.Join(dir, ExeName) {
 		t.Fatalf("target = %s", target)
@@ -49,15 +53,19 @@ func TestInstallCopiesExeAndRegistersLink(t *testing.T) {
 
 	// A newer download replaces the installed copy.
 	os.WriteFile(src, []byte("MZ v2"), 0o755)
-	if _, err := Install(src, dir, reg); err != nil {
+	inst, err = Install(src, dir, "0.3.3", reg)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(target); string(b) != "MZ v2" {
 		t.Fatalf("updated = %q", b)
 	}
+	if !inst.Updated || inst.Previous != "0.3.2" {
+		t.Fatalf("update = %+v", inst)
+	}
 
 	// Running from the installed copy only registers again.
-	if _, err := Install(target, dir, fakeRegistry{}); err != nil {
+	if _, err := Install(target, dir, "0.3.3", fakeRegistry{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(target + ".new"); !os.IsNotExist(err) {
@@ -72,8 +80,88 @@ func (failingRegistry) SetString(string, string, string) error { return errors.N
 func TestInstallReportsRegistryError(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "c.exe")
 	os.WriteFile(src, []byte("MZ"), 0o755)
-	if _, err := Install(src, t.TempDir(), failingRegistry{}); err == nil {
+	if _, err := Install(src, t.TempDir(), "0.3.3", failingRegistry{}); err == nil {
 		t.Fatal("registry error swallowed")
+	}
+}
+
+func TestInstallNeverDowngrades(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "GMKeep")
+	newer := filepath.Join(t.TempDir(), "gmkeep-client-v0.3.3.exe")
+	os.WriteFile(newer, []byte("MZ new"), 0o755)
+	if _, err := Install(newer, dir, "0.3.3", fakeRegistry{}); err != nil {
+		t.Fatal(err)
+	}
+	older := filepath.Join(t.TempDir(), "gmkeep-client-v0.3.2.exe")
+	os.WriteFile(older, []byte("MZ old"), 0o755)
+	reg := fakeRegistry{}
+	inst, err := Install(older, dir, "0.3.2", reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.Older != "0.3.3" || inst.Updated {
+		t.Fatalf("downgrade = %+v", inst)
+	}
+	if b, _ := os.ReadFile(inst.Path); string(b) != "MZ new" {
+		t.Fatalf("installed = %q", b)
+	}
+	if got := reg[`Software\Classes\gmkeep\shell\open\command|`]; got != `"`+inst.Path+`" "%1"` {
+		t.Fatalf("link points at %s", got)
+	}
+}
+
+func TestInstallRemovesOlderDownloads(t *testing.T) {
+	downloads := t.TempDir()
+	files := []string{
+		"gmkeep-client-v0.3.1.exe",
+		"gmkeep-client-v0.3.2 (1).exe",
+		"gmkeep-client-v0.3.3.exe", // the one running
+		"gmkeep-client-v0.3.3 (1).exe",
+		"gmkeep-client-v0.4.0.exe",
+		"gmkeep-client.exe",
+		"gmkeep-client-v0.3.1.exe.txt",
+		"outro-v0.1.0.exe",
+	}
+	for _, f := range files {
+		os.WriteFile(filepath.Join(downloads, f), []byte("MZ"), 0o755)
+	}
+	os.Mkdir(filepath.Join(downloads, "gmkeep-client-v0.2.0.exe"), 0o700) // a folder is never touched
+	running := filepath.Join(downloads, "gmkeep-client-v0.3.3.exe")
+	inst, err := Install(running, filepath.Join(t.TempDir(), "GMKeep"), "0.3.3", fakeRegistry{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"gmkeep-client-v0.3.1.exe", "gmkeep-client-v0.3.2 (1).exe"}
+	if !reflect.DeepEqual(inst.Removed, want) {
+		t.Fatalf("removed = %v", inst.Removed)
+	}
+	for _, f := range files[2:] {
+		if _, err := os.Stat(filepath.Join(downloads, f)); err != nil {
+			t.Fatalf("%s was deleted", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(downloads, "gmkeep-client-v0.2.0.exe")); err != nil {
+		t.Fatal("folder deleted")
+	}
+
+	// A development build deletes nothing.
+	os.WriteFile(filepath.Join(downloads, "gmkeep-client-v0.1.0.exe"), []byte("MZ"), 0o755)
+	if got := RemoveOldDownloads(downloads, "dev", running); got != nil {
+		t.Fatalf("dev removed %v", got)
+	}
+}
+
+func TestSetupTexts(t *testing.T) {
+	if strings.Contains(pairPrompt, "Ferramentas") || !strings.Contains(pairPrompt, "Meus PCs") {
+		t.Fatalf("pair prompt = %q", pairPrompt)
+	}
+	got := updatedText("0.3.3", Installed{Previous: "0.3.1", Removed: []string{"a", "b"}})
+	want := "Cliente atualizado para a 0.3.3. A versão antiga (0.3.1) foi substituída. 2 arquivos antigos foram apagados da pasta do download. Este PC continua conectado."
+	if got != want {
+		t.Fatalf("updated = %q", got)
+	}
+	if !strings.Contains(olderText("0.3.2", "0.3.3"), "mais antiga que a 0.3.3") {
+		t.Fatal(olderText("0.3.2", "0.3.3"))
 	}
 }
 

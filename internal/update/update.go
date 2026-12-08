@@ -18,7 +18,8 @@ type Notice struct {
 
 // Text is the message shown to the user.
 func (n *Notice) Text() string {
-	return "Versão nova disponível: " + n.Latest + ". Baixe em: " + n.DownloadURL
+	return "Versão nova disponível: " + n.Latest + ". Baixe em: " + n.DownloadURL +
+		"\nAbra o arquivo baixado uma vez: ele substitui a versão antiga e o PC continua conectado."
 }
 
 // VersionSource is the part of the API client the check needs.

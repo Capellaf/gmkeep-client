@@ -3,6 +3,16 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.3.3
+
+- A janela do código explica o que fazer: abrir Meus PCs na guild, gerar o código e digitar. O botão "Abrir Meus PCs"
+  abre a página no navegador. Antes ela apontava para um menu que não existe mais.
+- Depois de conectar, o cliente diz que não precisa ser aberto de novo e como começar uma leitura pelo GMKeep.
+- Abrir uma versão nova substitui a antiga e apaga os `gmkeep-client-vX.Y.Z.exe` mais antigos da pasta do download.
+  O PC continua conectado.
+- Abrir um arquivo mais antigo que a versão instalada não a substitui mais.
+- O cliente usa o logo do GMKeep (o escudo da app) no arquivo, nas janelas e no ícone ao lado do relógio.
+
 ## 0.3.2
 
 - O release mostra a versão: título "GMKeep Client v0.3.2" e arquivo `gmkeep-client-v0.3.2.exe`. Depois de

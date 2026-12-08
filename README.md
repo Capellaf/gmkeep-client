@@ -18,7 +18,14 @@ envia ao GMKeep os dados que a sua guild usa: baús, desempenho na ZvZ (dano e c
    `checksums.txt` traz o SHA-256 para conferir.
 2. Abra o arquivo. Como o programa não tem assinatura de código, o Windows pode mostrar o aviso do SmartScreen: clique
    em "Mais informações" e "Executar assim mesmo".
-3. No GMKeep, em Ferramentas › Cliente GMKeep, clique em "Conectar este PC" e digite o código de 6 dígitos.
+3. A janela "GMKeep: conectar este PC" pede um código. No GMKeep, abra a sua guild, entre em **Meus PCs**, clique em
+   "Gerar código" e digite os 6 números na janela.
+4. Pronto: você não precisa abrir o cliente de novo. Para ler, clique no GMKeep em "Ler baús agora", "Iniciar logger"
+   ou no Logger, e o cliente abre sozinho.
+
+**Versão nova:** baixe e abra o arquivo uma vez. Ele substitui a versão instalada, apaga os
+`gmkeep-client-vX.Y.Z.exe` mais antigos da mesma pasta e o PC continua conectado. Abrir um arquivo mais antigo que a
+versão instalada não a substitui.
 
 Cada leitura pede permissão de administrador, porque a captura usa o socket nativo do Windows. Não precisa instalar
 Npcap nem outro programa.

@@ -22,9 +22,9 @@ import (
 
 // UI is what the client shows to the user: a code prompt, messages and the tray icon.
 type UI interface {
-	// AskPairCode shows a small window asking for the 6-digit code; ok is
-	// false when the user closes it.
-	AskPairCode(prompt string) (code string, ok bool)
+	// AskPairCode shows a small window asking for the 6-digit code, with a
+	// button that opens helpURL ("Meus PCs"); ok is false when the user closes it.
+	AskPairCode(prompt, helpURL string) (code string, ok bool)
 	Info(msg string)
 	Error(msg string)
 	// StartTray shows the tray icon; onStop runs when the user picks "Parar leitura".
@@ -100,12 +100,13 @@ func Run(ctx context.Context, opts Options) int {
 
 func (a *App) run(ctx context.Context) error {
 	a.log.Info("client start", "version", a.opts.Version, "args", a.opts.Args, "admin", capture.IsAdmin())
+	var inst Installed
 	if exe, err := os.Executable(); err != nil {
 		a.log.Warn("executable path", "err", err)
-	} else if target, err := Install(exe, a.dir, UserRegistry{}); err != nil {
+	} else if inst, err = Install(exe, a.dir, a.opts.Version, UserRegistry{}); err != nil {
 		a.log.Warn("install", "err", err)
 	} else {
-		a.log.Info("installed", "path", target)
+		a.log.Info("installed", "path", inst.Path, "updated", inst.Updated, "older_than", inst.Older, "removed", inst.Removed)
 	}
 
 	var link *Link
@@ -117,15 +118,23 @@ func (a *App) run(ctx context.Context) error {
 		link = l
 	}
 
+	if link == nil && inst.Older != "" {
+		// An old download opened by hand: the newer installed copy stays (ADR 0119).
+		a.opts.UI.Info(olderText(a.opts.Version, inst.Older))
+		return nil
+	}
+
 	if link != nil && link.Action == "pair" {
 		// "Conectar este PC" opened the client with the code: pair (again) without typing.
 		if _, err := a.pair(ctx, link.Code); err != nil {
 			return err
 		}
-		a.opts.UI.Info("Este PC está conectado ao GMKeep. Para ler, volte ao GMKeep e clique em \"Iniciar leitura\".")
+		a.opts.UI.Info(pairedText)
 		return nil
 	}
 
+	_, loadErr := a.tokens.Load()
+	paired := loadErr == nil
 	token, err := a.ensureToken(ctx)
 	if err != nil {
 		return err
@@ -139,7 +148,13 @@ func (a *App) run(ctx context.Context) error {
 		if err != nil {
 			a.log.Warn("pending batches not sent", "err", err)
 		}
-		msg := "Este PC está conectado ao GMKeep. Para ler, volte ao GMKeep e clique em \"Iniciar leitura\"."
+		msg := pairedText
+		if paired {
+			msg = connectedText
+		}
+		if inst.Updated {
+			msg = updatedText(a.opts.Version, inst) + "\n\n" + msg
+		}
 		if n := a.checkUpdate(ctx, client); n != nil {
 			msg += "\n\n" + n.Text()
 		}
@@ -383,23 +398,24 @@ func (a *App) ensureToken(ctx context.Context) (string, error) {
 func (a *App) pair(ctx context.Context, code string) (string, error) {
 	client := api.NewClient(a.opts.BaseURL, "", a.opts.Version)
 	name, _ := os.Hostname()
-	prompt := "Digite o código de 6 dígitos de Ferramentas › Cliente GMKeep › Conectar este PC."
+	prompt := pairPrompt
+	helpURL := strings.TrimRight(a.opts.BaseURL, "/") + "/cliente"
 	for {
 		if code == "" {
-			typed, ok := a.opts.UI.AskPairCode(prompt)
+			typed, ok := a.opts.UI.AskPairCode(prompt, helpURL)
 			if !ok {
 				return "", errCanceled
 			}
 			code = digitsOnly(typed)
 			if len(code) != 6 {
-				prompt = "O código tem 6 dígitos. Digite o código de Ferramentas › Cliente GMKeep › Conectar este PC."
+				prompt = "O código tem 6 dígitos.\n" + pairSteps
 				code = ""
 				continue
 			}
 		}
 		res, err := client.Pair(ctx, code, name)
 		if api.HasCode(err, api.CodeInvalidCode) {
-			prompt = "Código inválido ou vencido. Gere outro no GMKeep e digite aqui."
+			prompt = "Código inválido ou vencido (vale 10 minutos e uma vez só).\n" + pairSteps
 			code = ""
 			continue
 		}
@@ -412,6 +428,43 @@ func (a *App) pair(ctx context.Context, code string) (string, error) {
 		a.log.Info("paired", "device", res.DeviceID)
 		return res.Token, nil
 	}
+}
+
+// Texts of the setup windows (ADR 0119): what to do with the code and that
+// the client opens by itself from GMKeep.
+const (
+	pairSteps = "1. No GMKeep, abra a guild e entre em Meus PCs.\n" +
+		"2. Clique em Gerar código.\n" +
+		"3. Digite aqui os 6 números e clique em Conectar."
+	pairPrompt = "O cliente está instalado. Falta conectar este PC à sua conta:\n" + pairSteps
+	howToRead  = "Para ler, clique no GMKeep em \"Ler baús agora\" (Financeiro › Baús), \"Iniciar logger\" (evento) " +
+		"ou no Logger: o cliente abre sozinho e pede permissão de administrador ao Windows (clique em Sim)."
+	pairedText = "Pronto, este PC está conectado ao GMKeep.\n\n" +
+		"Você não precisa abrir o cliente de novo. " + howToRead + "\n\n" +
+		"Pode apagar o arquivo baixado: o cliente fica instalado no seu usuário."
+	connectedText = "Este PC já está conectado ao GMKeep e você não precisa abrir o cliente. " + howToRead
+)
+
+func updatedText(version string, inst Installed) string {
+	msg := "Cliente atualizado para a " + version + "."
+	if inst.Previous != "" {
+		msg += " A versão antiga (" + inst.Previous + ") foi substituída."
+	} else {
+		msg += " A versão antiga foi substituída."
+	}
+	switch n := len(inst.Removed); n {
+	case 0:
+	case 1:
+		msg += " 1 arquivo antigo foi apagado da pasta do download."
+	default:
+		msg += fmt.Sprintf(" %d arquivos antigos foram apagados da pasta do download.", n)
+	}
+	return msg + " Este PC continua conectado."
+}
+
+func olderText(version, installed string) string {
+	return "Este arquivo é a versão " + version + ", mais antiga que a " + installed + " instalada. " +
+		"A instalada continua valendo, e este arquivo pode ser apagado."
 }
 
 // handleAuth forgets a revoked token, so the next start asks for a new code.

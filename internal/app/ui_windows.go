@@ -77,6 +77,7 @@ const (
 
 	idOK     = 1
 	idCancel = 2
+	idHelp   = 3
 	idStop   = 100
 
 	mbIconError = 0x10
@@ -191,7 +192,7 @@ func registerClass(name string) error {
 	if _, ok := classes.Load(name); ok {
 		return nil
 	}
-	icon, _, _ := procLoadIcon.Call(0, idiApp)
+	icon := appIcon()
 	cursor, _, _ := procLoadCursor.Call(0, idcArrow)
 	brush, _, _ := procGetSysColorBrush.Call(colorBtnFace)
 	wc := wndClassEx{
@@ -209,6 +210,16 @@ func registerClass(name string) error {
 	}
 	classes.Store(name, struct{}{})
 	return nil
+}
+
+// appIcon is the GMKeep logo embedded by go-winres (icon group "APP", winres/winres.json); a build without the
+// resources (go build without go-winres) falls back to the Windows default icon.
+func appIcon() uintptr {
+	if icon, _, _ := procLoadIcon.Call(instance(), uintptr(unsafe.Pointer(utf16("APP")))); icon != 0 {
+		return icon
+	}
+	icon, _, _ := procLoadIcon.Call(0, idiApp)
+	return icon
 }
 
 func createWindow(exStyle uint32, class, title string, style uint32, x, y, w, h int32, parent, id uintptr) (uintptr, error) {
@@ -251,13 +262,13 @@ func (winUI) Info(msg string)  { messageBox(msg, mbIconInfo) }
 func (winUI) Error(msg string) { messageBox(msg, mbIconError) }
 
 // AskPairCode shows the pairing window and waits for the user.
-func (winUI) AskPairCode(prompt string) (string, bool) {
+func (winUI) AskPairCode(prompt, helpURL string) (string, bool) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := registerClass(pairClassName); err != nil {
 		return "", false
 	}
-	const w, h = 400, 200
+	const w, h = 440, 250
 	sx, _, _ := procGetSystemMetrics.Call(smCxScreen)
 	sy, _, _ := procGetSystemMetrics.Call(smCyScreen)
 	hwnd, err := createWindow(wsExTopmost, pairClassName, "GMKeep: conectar este PC", wsCaption|wsSysMenu,
@@ -271,11 +282,12 @@ func (winUI) AskPairCode(prompt string) (string, bool) {
 		procSendMessage.Call(c, wmSetFont, font, 1)
 		return c
 	}
-	child(0, "STATIC", prompt, 0, 16, 14, 360, 44, 0)
-	edit := child(wsExClient, "EDIT", "", wsTabStop|esCenter|esNumber, 140, 66, 110, 26, 10)
+	child(0, "STATIC", prompt, 0, 16, 14, 400, 84, 0)
+	edit := child(wsExClient, "EDIT", "", wsTabStop|esCenter|esNumber, 160, 106, 110, 26, 10)
 	procSendMessage.Call(edit, emLimitText, 6, 0)
-	child(0, "BUTTON", "Conectar", wsTabStop|bsDefPush, 96, 108, 96, 30, idOK)
-	child(0, "BUTTON", "Cancelar", wsTabStop, 200, 108, 96, 30, idCancel)
+	child(0, "BUTTON", "Abrir Meus PCs", wsTabStop, 16, 156, 130, 30, idHelp)
+	child(0, "BUTTON", "Conectar", wsTabStop|bsDefPush, 210, 156, 96, 30, idOK)
+	child(0, "BUTTON", "Cancelar", wsTabStop, 314, 156, 96, 30, idCancel)
 
 	var code string
 	var ok bool
@@ -291,6 +303,11 @@ func (winUI) AskPairCode(prompt string) (string, bool) {
 				return 0, true
 			case idCancel:
 				procDestroyWindow.Call(hwnd)
+				return 0, true
+			case idHelp:
+				// Opens "Meus PCs" in the default browser; the window stays open for the code.
+				_ = windows.ShellExecute(0, utf16("open"), utf16(helpURL), nil, nil, windows.SW_SHOWNORMAL)
+				procSetFocus.Call(edit)
 				return 0, true
 			}
 		case wmClose:
@@ -380,7 +397,7 @@ func (winUI) StartTray(tip string, onStop func()) (Tray, error) {
 }
 
 func (t *winTray) notify(op uintptr) bool {
-	icon, _, _ := procLoadIcon.Call(0, idiApp)
+	icon := appIcon()
 	nid := notifyIconData{Wnd: t.hwnd, ID: 1, Flags: nifMessage | nifIcon | nifTip, CallbackMessage: wmTrayIcon, Icon: icon}
 	nid.Size = uint32(unsafe.Sizeof(nid))
 	t.mu.Lock()
@@ -393,7 +410,7 @@ func (t *winTray) notify(op uintptr) bool {
 
 // balloon shows the pending notification (Notify) from the tray icon.
 func (t *winTray) balloon() {
-	icon, _, _ := procLoadIcon.Call(0, idiApp)
+	icon := appIcon()
 	nid := notifyIconData{Wnd: t.hwnd, ID: 1, Flags: nifInfo | nifIcon, Icon: icon, InfoFlags: niifInfo}
 	nid.Size = uint32(unsafe.Sizeof(nid))
 	t.mu.Lock()

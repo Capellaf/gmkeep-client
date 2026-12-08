@@ -3,7 +3,9 @@
     "APP": {
       "0000": [
         "icon.png",
-        "icon32.png"
+        "icon48.png",
+        "icon32.png",
+        "icon16.png"
       ]
     }
   },

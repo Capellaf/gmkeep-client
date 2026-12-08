@@ -21,8 +21,9 @@ func NewUI() UI { return consoleUI{} }
 
 type consoleUI struct{}
 
-func (consoleUI) AskPairCode(prompt string) (string, bool) {
+func (consoleUI) AskPairCode(prompt, helpURL string) (string, bool) {
 	fmt.Println(prompt)
+	fmt.Println(helpURL)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {
 		return "", false
