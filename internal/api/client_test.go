@@ -43,7 +43,7 @@ func TestErrorsKeepStableCodes(t *testing.T) {
 	defer srv.Close()
 	c := NewClient(srv.URL, "x", "1.0.0")
 
-	_, err := c.Heartbeat(context.Background(), "s1", nil)
+	_, err := c.Heartbeat(context.Background(), "s1", nil, nil)
 	if !HasCode(err, CodeInvalidToken) || IsRetryable(err) {
 		t.Fatalf("401: %v (retryable %v)", err, IsRetryable(err))
 	}
@@ -84,7 +84,7 @@ func TestSessionIDIsEscapedInPath(t *testing.T) {
 		io.WriteString(w, `{"stop":false}`)
 	}))
 	defer srv.Close()
-	NewClient(srv.URL, "x", "1").Heartbeat(context.Background(), "a/b", nil)
+	NewClient(srv.URL, "x", "1").Heartbeat(context.Background(), "a/b", nil, nil)
 	if got != "/api/client/v1/sessions/a%2Fb/heartbeat" {
 		t.Fatalf("path = %s", got)
 	}
@@ -103,7 +103,7 @@ func TestHeartbeatSendsCountersAndImportReadsNext(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewClient(srv.URL, "x", "1")
-	if _, err := c.Heartbeat(context.Background(), "s1", &Counters{LootSeen: 3, DeathsSeen: 1, MeterPlayers: 7}); err != nil {
+	if _, err := c.Heartbeat(context.Background(), "s1", &Counters{LootSeen: 3, DeathsSeen: 1, MeterPlayers: 7}, nil); err != nil {
 		t.Fatal(err)
 	}
 	cs, _ := beat["counters"].(map[string]any)

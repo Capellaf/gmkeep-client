@@ -1,6 +1,7 @@
 // Package session runs one reading: it records the game traffic to the
-// session folder, sends a heartbeat every minute with what the ZvZ readers
-// have counted, and when the reading stops it runs the readers, builds the
+// session folder, sends a heartbeat with what the ZvZ readers have counted
+// (every minute, or at the app's next_in with what is new while the app takes
+// live sends, ADR 0122), and when the reading stops it runs the readers, builds the
 // batch and sends it, retrying with a growing wait. A batch that could not be
 // sent goes on the next start. After a ZvZ reading the app may hand over a
 // chest_live session, run by ChestLive.
@@ -8,10 +9,12 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"strconv"
 	"sync"
@@ -29,7 +32,7 @@ import (
 
 // API is the part of the GMKeep API a session uses.
 type API interface {
-	Heartbeat(ctx context.Context, sessionID string, counters *api.Counters) (*api.HeartbeatResponse, error)
+	Heartbeat(ctx context.Context, sessionID string, counters *api.Counters, delta *api.LiveDelta) (*api.HeartbeatResponse, error)
 	Stop(ctx context.Context, sessionID string) error
 	Import(ctx context.Context, b *api.Batch) (*api.ImportResponse, error)
 	LiveVault(ctx context.Context, sessionID string, v api.Vault) error
@@ -72,6 +75,11 @@ type Runner struct {
 	Readers func(modes []string) []protocol.Reader
 	// CheckNow makes a recording send its heartbeat at once (a later start asks, ADR 0115 §4); nil = never.
 	CheckNow <-chan struct{}
+	// LiveFirstBeat is the first heartbeat of a loot/meter reading, which asks the app whether it takes live
+	// sends (ADR 0122); default 15 s.
+	LiveFirstBeat time.Duration
+	// Jitter spreads the live sends of the readers of a guild; default 0 to 3 s at random.
+	Jitter func() time.Duration
 }
 
 func (r *Runner) defaults() {
@@ -107,6 +115,12 @@ func (r *Runner) defaults() {
 	}
 	if r.Readers == nil {
 		r.Readers = ReadersFor
+	}
+	if r.LiveFirstBeat <= 0 {
+		r.LiveFirstBeat = 15 * time.Second
+	}
+	if r.Jitter == nil {
+		r.Jitter = func() time.Duration { return time.Duration(rand.Int64N(int64(3 * time.Second))) }
 	}
 }
 
@@ -208,10 +222,29 @@ func (r *Runner) Record(ctx context.Context, meta *store.Meta, start StartCaptur
 }
 
 func (r *Runner) waitStop(ctx context.Context, id string, raw *protocol.RawWriter, count *counter, stop <-chan struct{}) StopReason {
-	beat := time.NewTicker(r.HeartbeatEvery)
+	// A loot/meter reading beats early once to learn whether the app takes live sends (ADR 0122); after that the
+	// app says when (next_in). An older app answers no next_in: every HeartbeatEvery, nothing but the counters.
+	wait := r.HeartbeatEvery
+	if count != nil && r.LiveFirstBeat < wait {
+		wait = r.LiveFirstBeat
+	}
+	beat := time.NewTimer(wait)
 	defer beat.Stop()
 	flush := time.NewTicker(r.FlushEvery)
 	defer flush.Stop()
+	live := &liveSender{}
+	// The last next_in the app gave: a failed beat tries again at the same pace.
+	nextIn := 0
+	next := func(res *api.HeartbeatResponse) {
+		if res != nil {
+			nextIn = res.NextIn
+		}
+		d := r.HeartbeatEvery
+		if nextIn > 0 {
+			d = time.Duration(nextIn)*time.Second + r.Jitter()
+		}
+		beat.Reset(d)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -223,35 +256,141 @@ func (r *Runner) waitStop(ctx context.Context, id string, raw *protocol.RawWrite
 				r.Log.Warn("flush raw capture", "session", id, "err", err)
 			}
 		case <-beat.C:
-			if reason, done := r.beat(ctx, id, count); done {
+			res, reason, done := r.beat(ctx, id, count, live)
+			if done {
 				return reason
 			}
+			next(res)
 		case <-r.CheckNow:
 			r.Log.Info("checking the session now", "session", id)
-			if reason, done := r.beat(ctx, id, count); done {
+			res, reason, done := r.beat(ctx, id, count, live)
+			if done {
 				return reason
 			}
+			if !beat.Stop() {
+				select {
+				case <-beat.C:
+				default:
+				}
+			}
+			next(res)
 		}
 	}
 }
 
-// beat sends one heartbeat; done is true when the answer ends the recording.
-func (r *Runner) beat(ctx context.Context, id string, count *counter) (StopReason, bool) {
+// beat sends one heartbeat, with what is new when the app takes live sends; done is true when the answer ends the
+// recording.
+func (r *Runner) beat(ctx context.Context, id string, count *counter, live *liveSender) (*api.HeartbeatResponse, StopReason, bool) {
+	var delta *api.LiveDelta
+	var counters *api.Counters
+	if count != nil {
+		snap := count.snapshot()
+		counters = countersOf(snap)
+		if live.on {
+			delta = live.next(snap)
+		}
+	}
 	hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	res, err := r.API.Heartbeat(hctx, id, count.counters())
+	res, err := r.API.Heartbeat(hctx, id, counters, delta)
 	cancel()
 	switch {
 	case err == nil && res.Cancel:
-		return StoppedByCancel, true
+		return res, StoppedByCancel, true
 	case err == nil && res.Stop:
-		return StoppedByApp, true
+		return res, StoppedByApp, true
 	case api.HasCode(err, api.CodeInvalidToken), api.HasCode(err, api.CodeSessionClosed):
 		r.Log.Warn("server refused the session", "session", id, "err", err)
-		return StoppedByServer, true
+		return nil, StoppedByServer, true
+	case err != nil && delta != nil && (api.HasCode(err, api.CodeInvalidBody) || api.HasCode(err, api.CodeTooLarge)):
+		// The app will never take this delta: drop it (the batch at the end still carries everything).
+		r.Log.Warn("live send refused, dropped", "session", id, "seq", delta.Seq, "err", err)
+		live.ack()
 	case err != nil:
+		// Kept: what was not acknowledged goes again in the next send.
 		r.Log.Warn("heartbeat failed", "session", id, "err", err)
+	default:
+		if delta != nil {
+			live.ack()
+		}
+		live.on = res.Live && res.NextIn > 0
 	}
-	return "", false
+	return res, "", false
+}
+
+// Most loots and deaths one live send carries; the rest goes in the next one (the app takes up to 256 KB).
+const liveMaxRows = 500
+
+// liveSender keeps what a live reading already sent (ADR 0122 §1): the loots by event hash, the deaths by time and
+// names and the meter by its content. A send counts only once the app answered it.
+type liveSender struct {
+	on      bool
+	seq     int
+	loot    map[string]bool
+	deaths  map[string]bool
+	meter   string
+	pending struct {
+		loot, deaths []string
+		meter        string
+	}
+}
+
+func deathKey(d api.Death) string {
+	return d.TS.UTC().Format(time.RFC3339Nano) + "|" + d.VictimName + "|" + d.KillerName
+}
+
+func lootKey(l api.LootEvent) string {
+	if l.EventHash != "" {
+		return l.EventHash
+	}
+	return l.TS.UTC().Format(time.RFC3339Nano) + "|" + l.LooterName + "|" + l.ItemID + "|" + strconv.Itoa(l.Qty)
+}
+
+// next returns what is new since the last acknowledged send, or nil when nothing is.
+func (l *liveSender) next(b *api.Batch) *api.LiveDelta {
+	if l.loot == nil {
+		l.loot, l.deaths = map[string]bool{}, map[string]bool{}
+	}
+	d := &api.LiveDelta{Loot: []api.LootEvent{}, Deaths: []api.Death{}}
+	l.pending.loot, l.pending.deaths, l.pending.meter = nil, nil, ""
+	for _, e := range b.Loot {
+		if k := lootKey(e); !l.loot[k] && len(d.Loot) < liveMaxRows {
+			d.Loot = append(d.Loot, e)
+			l.pending.loot = append(l.pending.loot, k)
+		}
+	}
+	for _, e := range b.Deaths {
+		if k := deathKey(e); !l.deaths[k] && len(d.Deaths) < liveMaxRows {
+			d.Deaths = append(d.Deaths, e)
+			l.pending.deaths = append(l.pending.deaths, k)
+		}
+	}
+	if b.Meter != nil && len(b.Meter.Players) > 0 {
+		if raw, err := json.Marshal(b.Meter.Players); err == nil && string(raw) != l.meter {
+			d.Meter = &api.Meter{Players: b.Meter.Players, EventsHashes: []string{}}
+			l.pending.meter = string(raw)
+		}
+	}
+	if len(d.Loot) == 0 && len(d.Deaths) == 0 && d.Meter == nil {
+		return nil
+	}
+	// A new number every send: a lost answer never hides what a later send adds.
+	l.seq++
+	d.Seq = l.seq
+	return d
+}
+
+// ack marks the last delta as sent.
+func (l *liveSender) ack() {
+	for _, k := range l.pending.loot {
+		l.loot[k] = true
+	}
+	for _, k := range l.pending.deaths {
+		l.deaths[k] = true
+	}
+	if l.pending.meter != "" {
+		l.meter = l.pending.meter
+	}
+	l.pending.loot, l.pending.deaths, l.pending.meter = nil, nil, ""
 }
 
 // counter decodes the traffic of a ZvZ reading as it comes and counts what
@@ -291,17 +430,19 @@ func (c *counter) feed(ts time.Time, payload []byte) {
 	c.mu.Unlock()
 }
 
-// counters returns what the readers saw so far, or nil without ZvZ readers.
-func (c *counter) counters() *api.Counters {
-	if c == nil {
-		return nil
-	}
+// snapshot returns what the readers saw so far.
+func (c *counter) snapshot() *api.Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	b := api.NewBatch("", "", nil, time.Time{}, time.Time{})
 	for _, rd := range c.readers {
 		rd.Contribute(b)
 	}
+	return b
+}
+
+// countersOf counts what the readers saw so far.
+func countersOf(b *api.Batch) *api.Counters {
 	out := &api.Counters{LootSeen: len(b.Loot), DeathsSeen: len(b.Deaths)}
 	if b.Meter != nil {
 		out.MeterPlayers = len(b.Meter.Players)

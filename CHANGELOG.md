@@ -3,6 +3,14 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.4.0
+
+- Leitura de loot e meter ao vivo: enquanto lê, o cliente manda ao GMKeep o que viu de novo (loot, mortes e o meter)
+  junto do sinal de vida, a cada 15 s, ou no intervalo que o GMKeep pedir. A tela da leitura mostra a luta enquanto
+  ela acontece. Precisa do GMKeep atualizado; com o GMKeep antigo, o cliente segue como antes e manda tudo ao parar.
+- O envio ao parar continua igual e é o que vale no fim: o que se perder no caminho durante a leitura entra nele.
+- Baús nunca vão no envio ao vivo.
+
 ## 0.3.4
 
 - A versão nova não apaga mais os arquivos antigos da pasta do download: na 0.3.3 isso fazia o Windows Defender acusar
