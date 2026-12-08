@@ -110,53 +110,12 @@ func TestInstallNeverDowngrades(t *testing.T) {
 	}
 }
 
-func TestInstallRemovesOlderDownloads(t *testing.T) {
-	downloads := t.TempDir()
-	files := []string{
-		"gmkeep-client-v0.3.1.exe",
-		"gmkeep-client-v0.3.2 (1).exe",
-		"gmkeep-client-v0.3.3.exe", // the one running
-		"gmkeep-client-v0.3.3 (1).exe",
-		"gmkeep-client-v0.4.0.exe",
-		"gmkeep-client.exe",
-		"gmkeep-client-v0.3.1.exe.txt",
-		"outro-v0.1.0.exe",
-	}
-	for _, f := range files {
-		os.WriteFile(filepath.Join(downloads, f), []byte("MZ"), 0o755)
-	}
-	os.Mkdir(filepath.Join(downloads, "gmkeep-client-v0.2.0.exe"), 0o700) // a folder is never touched
-	running := filepath.Join(downloads, "gmkeep-client-v0.3.3.exe")
-	inst, err := Install(running, filepath.Join(t.TempDir(), "GMKeep"), "0.3.3", fakeRegistry{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"gmkeep-client-v0.3.1.exe", "gmkeep-client-v0.3.2 (1).exe"}
-	if !reflect.DeepEqual(inst.Removed, want) {
-		t.Fatalf("removed = %v", inst.Removed)
-	}
-	for _, f := range files[2:] {
-		if _, err := os.Stat(filepath.Join(downloads, f)); err != nil {
-			t.Fatalf("%s was deleted", f)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(downloads, "gmkeep-client-v0.2.0.exe")); err != nil {
-		t.Fatal("folder deleted")
-	}
-
-	// A development build deletes nothing.
-	os.WriteFile(filepath.Join(downloads, "gmkeep-client-v0.1.0.exe"), []byte("MZ"), 0o755)
-	if got := RemoveOldDownloads(downloads, "dev", running); got != nil {
-		t.Fatalf("dev removed %v", got)
-	}
-}
-
 func TestSetupTexts(t *testing.T) {
 	if strings.Contains(pairPrompt, "Ferramentas") || !strings.Contains(pairPrompt, "Meus PCs") {
 		t.Fatalf("pair prompt = %q", pairPrompt)
 	}
-	got := updatedText("0.3.3", Installed{Previous: "0.3.1", Removed: []string{"a", "b"}})
-	want := "Cliente atualizado para a 0.3.3. A versão antiga (0.3.1) foi substituída. 2 arquivos antigos foram apagados da pasta do download. Este PC continua conectado."
+	got := updatedText("0.3.4", Installed{Previous: "0.3.1"})
+	want := "Cliente atualizado para a 0.3.4. A versão antiga (0.3.1) foi substituída e o arquivo baixado pode ser apagado. Este PC continua conectado."
 	if got != want {
 		t.Fatalf("updated = %q", got)
 	}

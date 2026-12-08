@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/Capellaf/gmkeep-client/internal/update"
@@ -50,14 +49,12 @@ type Installed struct {
 	// Older is the installed version when the running exe is older than it:
 	// nothing was copied and gmkeep:// keeps pointing at the installed copy.
 	Older string
-	// Removed lists the older downloads deleted next to the running exe.
-	Removed []string
 }
 
 // Install copies the running exe to dir (unless it already runs from there or
 // is older than the installed copy) and registers gmkeep:// for the current
-// user. After replacing the installed copy with a release version, it deletes
-// the older gmkeep-client-vX.Y.Z.exe downloads in the folder exe runs from.
+// user. It never deletes files outside dir: deleting the older downloads
+// (0.3.3) made Windows Defender flag the client (ADR 0120).
 func Install(exe, dir, version string, reg Registry) (Installed, error) {
 	target := filepath.Join(dir, ExeName)
 	res := Installed{Path: target}
@@ -84,7 +81,6 @@ func Install(exe, dir, version string, reg Registry) (Installed, error) {
 	if res.Updated {
 		res.Previous = installed
 	}
-	res.Removed = RemoveOldDownloads(filepath.Dir(exe), version, exe)
 	return res, RegisterProtocol(reg, target)
 }
 
@@ -94,38 +90,6 @@ func readVersion(dir string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
-}
-
-// downloadName matches the release asset as browsers save it:
-// gmkeep-client-v0.3.2.exe, also "gmkeep-client-v0.3.2 (1).exe".
-var downloadName = regexp.MustCompile(`(?i)^gmkeep-client-v(\d+\.\d+\.\d+)(?: \(\d+\))?\.exe$`)
-
-// RemoveOldDownloads deletes, in folder, the release downloads older than
-// version, never keep (the running exe) and never any other file. It returns
-// the names it deleted; a file that cannot be deleted is left alone.
-func RemoveOldDownloads(folder, version, keep string) []string {
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		return nil
-	}
-	var removed []string
-	for _, e := range entries {
-		if !e.Type().IsRegular() {
-			continue
-		}
-		m := downloadName.FindStringSubmatch(e.Name())
-		if m == nil || !update.Newer(version, m[1]) {
-			continue
-		}
-		path := filepath.Join(folder, e.Name())
-		if samePath(path, keep) {
-			continue
-		}
-		if os.Remove(path) == nil {
-			removed = append(removed, e.Name())
-		}
-	}
-	return removed
 }
 
 // RegisterProtocol points gmkeep:// links at exe.

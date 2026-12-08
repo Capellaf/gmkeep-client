@@ -106,7 +106,7 @@ func (a *App) run(ctx context.Context) error {
 	} else if inst, err = Install(exe, a.dir, a.opts.Version, UserRegistry{}); err != nil {
 		a.log.Warn("install", "err", err)
 	} else {
-		a.log.Info("installed", "path", inst.Path, "updated", inst.Updated, "older_than", inst.Older, "removed", inst.Removed)
+		a.log.Info("installed", "path", inst.Path, "updated", inst.Updated, "older_than", inst.Older)
 	}
 
 	var link *Link
@@ -448,16 +448,9 @@ const (
 func updatedText(version string, inst Installed) string {
 	msg := "Cliente atualizado para a " + version + "."
 	if inst.Previous != "" {
-		msg += " A versão antiga (" + inst.Previous + ") foi substituída."
+		msg += " A versão antiga (" + inst.Previous + ") foi substituída e o arquivo baixado pode ser apagado."
 	} else {
-		msg += " A versão antiga foi substituída."
-	}
-	switch n := len(inst.Removed); n {
-	case 0:
-	case 1:
-		msg += " 1 arquivo antigo foi apagado da pasta do download."
-	default:
-		msg += fmt.Sprintf(" %d arquivos antigos foram apagados da pasta do download.", n)
+		msg += " A versão antiga foi substituída e o arquivo baixado pode ser apagado."
 	}
 	return msg + " Este PC continua conectado."
 }

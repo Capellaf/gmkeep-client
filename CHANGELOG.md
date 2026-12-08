@@ -3,6 +3,12 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.3.4
+
+- A versão nova não apaga mais os arquivos antigos da pasta do download: na 0.3.3 isso fazia o Windows Defender acusar
+  o cliente como vírus ao baixar. Ela continua substituindo a versão instalada, sem voltar para uma mais velha, e o PC
+  continua conectado. Os arquivos baixados podem ser apagados à mão.
+
 ## 0.3.3
 
 - A janela do código explica o que fazer: abrir Meus PCs na guild, gerar o código e digitar. O botão "Abrir Meus PCs"
