@@ -3,6 +3,11 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.3.2
+
+- O release mostra a versão: título "GMKeep Client v0.3.2" e arquivo `gmkeep-client-v0.3.2.exe`. Depois de
+  aberto, o cliente continua se instalando como `gmkeep-client.exe`.
+
 ## 0.3.1
 
 - Iniciar uma leitura logo depois de cancelar a anterior funciona: o cliente pede à leitura em andamento para conferir

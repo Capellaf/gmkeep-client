@@ -14,7 +14,7 @@ envia ao GMKeep os dados que a sua guild usa: baús, desempenho na ZvZ (dano e c
 
 ## Instalação
 
-1. Baixe o `gmkeep-client.exe` da [última versão](https://github.com/Capellaf/gmkeep-client/releases/latest). O
+1. Baixe o `gmkeep-client-vX.Y.Z.exe` da [última versão](https://github.com/Capellaf/gmkeep-client/releases/latest). O
    `checksums.txt` traz o SHA-256 para conferir.
 2. Abra o arquivo. Como o programa não tem assinatura de código, o Windows pode mostrar o aviso do SmartScreen: clique
    em "Mais informações" e "Executar assim mesmo".
