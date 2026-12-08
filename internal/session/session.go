@@ -70,6 +70,8 @@ type Runner struct {
 	Sleep          func(ctx context.Context, d time.Duration) error
 	// Readers returns the readers for the session modes; default ReadersFor.
 	Readers func(modes []string) []protocol.Reader
+	// CheckNow makes a recording send its heartbeat at once (a later start asks, ADR 0115 §4); nil = never.
+	CheckNow <-chan struct{}
 }
 
 func (r *Runner) defaults() {
@@ -221,22 +223,35 @@ func (r *Runner) waitStop(ctx context.Context, id string, raw *protocol.RawWrite
 				r.Log.Warn("flush raw capture", "session", id, "err", err)
 			}
 		case <-beat.C:
-			hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			res, err := r.API.Heartbeat(hctx, id, count.counters())
-			cancel()
-			switch {
-			case err == nil && res.Cancel:
-				return StoppedByCancel
-			case err == nil && res.Stop:
-				return StoppedByApp
-			case api.HasCode(err, api.CodeInvalidToken), api.HasCode(err, api.CodeSessionClosed):
-				r.Log.Warn("server refused the session", "session", id, "err", err)
-				return StoppedByServer
-			case err != nil:
-				r.Log.Warn("heartbeat failed", "session", id, "err", err)
+			if reason, done := r.beat(ctx, id, count); done {
+				return reason
+			}
+		case <-r.CheckNow:
+			r.Log.Info("checking the session now", "session", id)
+			if reason, done := r.beat(ctx, id, count); done {
+				return reason
 			}
 		}
 	}
+}
+
+// beat sends one heartbeat; done is true when the answer ends the recording.
+func (r *Runner) beat(ctx context.Context, id string, count *counter) (StopReason, bool) {
+	hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	res, err := r.API.Heartbeat(hctx, id, count.counters())
+	cancel()
+	switch {
+	case err == nil && res.Cancel:
+		return StoppedByCancel, true
+	case err == nil && res.Stop:
+		return StoppedByApp, true
+	case api.HasCode(err, api.CodeInvalidToken), api.HasCode(err, api.CodeSessionClosed):
+		r.Log.Warn("server refused the session", "session", id, "err", err)
+		return StoppedByServer, true
+	case err != nil:
+		r.Log.Warn("heartbeat failed", "session", id, "err", err)
+	}
+	return "", false
 }
 
 // counter decodes the traffic of a ZvZ reading as it comes and counts what

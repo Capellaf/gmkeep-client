@@ -9,7 +9,12 @@ import (
 	"strings"
 )
 
-func acquireInstance() (release func(), ok bool) { return func() {}, true }
+// acquireInstance is a variable outside Windows so tests can play a reading already running.
+var acquireInstance = func() (release func(), ok bool) { return func() {}, true }
+
+func listenCheck() (check <-chan struct{}, stop func()) { return nil, func() {} }
+
+var signalCheck = func() {}
 
 // NewUI returns a console UI (outside Windows, for development only).
 func NewUI() UI { return consoleUI{} }

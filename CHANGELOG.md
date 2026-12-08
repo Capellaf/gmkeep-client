@@ -3,6 +3,16 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.3.1
+
+- Iniciar uma leitura logo depois de cancelar a anterior funciona: o cliente pede à leitura em andamento para conferir
+  com o GMKeep na hora e, se ela foi cancelada ou parada na página, ela termina e a nova começa (antes dava "Já há uma
+  leitura em andamento" por até 1 minuto).
+- Leitura cancelada ou encerrada na página bem na hora de parar mostra o aviso "Leitura encerrada no GMKeep" em vez de
+  uma janela de erro.
+- Quando há versão nova, o Windows avisa no começo da leitura (antes só a dica do ícone da bandeja mudava). O aviso
+  passa a funcionar com o GMKeep v0.16.8, que manda a última versão.
+
 ## 0.3.0
 
 - Loot logger e meter avulsos: ligados pelo Logger do GMKeep, o cliente lê só o que foi pedido (o loot, o meter ou os

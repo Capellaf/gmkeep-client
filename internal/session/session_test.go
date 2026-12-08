@@ -408,3 +408,26 @@ func TestRefusedBatchIsNotResentByTheSameVersion(t *testing.T) {
 		t.Fatalf("newer version: calls=%d imports=%d err=%v", srv.importCalls, len(srv.imports), err)
 	}
 }
+
+func TestCheckNowEndsACancelledReadingBeforeTheNextBeat(t *testing.T) {
+	srv, client := newFakeServer(t)
+	srv.cancelOnBeat = true
+	r, _ := newRunner(t, client)
+	r.HeartbeatEvery = time.Hour // only CheckNow can send the heartbeat
+	check := make(chan struct{}, 1)
+	check <- struct{}{}
+	r.CheckNow = check
+	done := make(chan StopReason, 1)
+	go func() {
+		reason, _ := r.Record(context.Background(), &store.Meta{ID: "s1", Modes: []string{api.ModeZvZ}}, fakeCapture(1), nil)
+		done <- reason
+	}()
+	select {
+	case reason := <-done:
+		if reason != StoppedByCancel {
+			t.Fatalf("reason = %s", reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("CheckNow did not send the heartbeat")
+	}
+}

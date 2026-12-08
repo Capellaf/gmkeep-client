@@ -155,7 +155,7 @@ func (a *App) run(ctx context.Context) error {
 		}
 		return nil
 	}
-	release, ok := acquireInstance()
+	release, ok := a.waitInstance()
 	if !ok {
 		return errAlreadyReading
 	}
@@ -188,6 +188,31 @@ func (a *App) live(ctx context.Context, runner *session.Runner, link *Link) erro
 	return nil
 }
 
+// instanceWait is how long a start waits for the reading already running to end, after asking it to check with
+// GMKeep (ADR 0115 §4): a reading cancelled on the page ends within a second or two, plus the last notification.
+var (
+	instanceWait = 20 * time.Second
+	instancePoll = 500 * time.Millisecond
+)
+
+// waitInstance takes the one-reading-per-PC lock. When another reading holds it, it asks that reading to check with
+// GMKeep now and waits up to instanceWait: one cancelled or stopped on the page ends and this one starts.
+func (a *App) waitInstance() (release func(), ok bool) {
+	if release, ok = acquireInstance(); ok {
+		return release, true
+	}
+	a.log.Info("another reading is running; asking it to check with GMKeep")
+	signalCheck()
+	for deadline := time.Now().Add(instanceWait); time.Now().Before(deadline); {
+		time.Sleep(instancePoll)
+		if release, ok = acquireInstance(); ok {
+			a.log.Info("the other reading ended; starting this one")
+			return release, true
+		}
+	}
+	return func() {}, false
+}
+
 var (
 	errNeedAdmin      = errors.New("administrator rights refused")
 	errAlreadyReading = errors.New("another reading is running")
@@ -210,6 +235,7 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 		go func() {
 			if n := a.checkUpdate(ctx, a.client); n != nil {
 				tray.SetTip("GMKeep: lendo o jogo · versão " + n.Latest + " disponível")
+				tray.Notify("Versão nova do GMKeep", "Baixe a "+n.Latest+" pelo GMKeep (Meus PCs) depois desta leitura.")
 			}
 		}()
 	}
@@ -218,6 +244,12 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 			tray.Close()
 		}
 	}()
+
+	// A later start asks this reading to check with GMKeep now, so a reading cancelled on the page frees the PC at
+	// once instead of at the next heartbeat (ADR 0115 §4).
+	check, stopCheck := listenCheck()
+	defer stopCheck()
+	runner.CheckNow = check
 
 	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
 	start := sharedCapture()
@@ -243,6 +275,12 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 		return nil
 	}
 	next, err := runner.Finish(context.WithoutCancel(ctx), link.SessionID)
+	if api.HasCode(err, api.CodeSessionClosed) || api.HasCode(err, api.CodeSessionNotFound) {
+		// Cancelled or closed on the page between the last heartbeat and the stop: nothing to show as an error.
+		a.log.Info("reading closed in GMKeep; nothing sent", "session", link.SessionID)
+		a.notifyAndLinger(tray, "Leitura encerrada no GMKeep", "Ela foi cancelada ou encerrada na página; nada foi enviado.")
+		return nil
+	}
 	if err != nil {
 		return a.handleAuth(err)
 	}
@@ -411,7 +449,7 @@ func userMessage(err error) string {
 	case errors.Is(err, errNeedAdmin):
 		return "A leitura precisa de permissão de administrador. Clique em \"Iniciar leitura\" de novo e aceite o aviso do Windows."
 	case errors.Is(err, errAlreadyReading):
-		return "Já há uma leitura em andamento neste PC. Pare a atual pelo ícone da bandeja antes de iniciar outra."
+		return "Já há uma leitura em andamento neste PC e ela continua aberta no GMKeep. Pare ou cancele a atual pela página ou pelo ícone da bandeja e inicie de novo."
 	}
 	return "O cliente GMKeep encontrou um erro: " + err.Error() + "\nO que não foi enviado vai na próxima vez que o cliente abrir."
 }
