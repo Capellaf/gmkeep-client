@@ -3,6 +3,14 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.6.0
+
+- Vigia da guild: em "Vigiar a guild" (Cliente GMKeep), o cliente fica na bandeja desde o logon do Windows lendo só a
+  lista de membros da guild, e a staff vê no evento quem está online no jogo e fora do ping. A lista fica completa quando
+  você entra no jogo com o vigia ligado. O Windows pede administrador uma vez; "Parar leitura" na bandeja desliga o
+  vigia. Se o jogo já estava aberto quando o vigia ligou, um aviso pede para trocar de personagem ou relogar, que é
+  quando o jogo manda a lista inteira. Precisa do GMKeep atualizado.
+
 ## 0.5.0
 
 - O cliente fala português, inglês e espanhol: janelas, ícone da bandeja e avisos seguem o idioma do Windows

@@ -1,0 +1,158 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Capellaf/gmkeep-client/internal/api"
+	"github.com/Capellaf/gmkeep-client/internal/capture"
+	"github.com/Capellaf/gmkeep-client/internal/i18n"
+	"github.com/Capellaf/gmkeep-client/internal/protocol"
+	"github.com/Capellaf/gmkeep-client/internal/readers/roster"
+)
+
+// Guild watch (ADR 0135 do GMKeep): gmkeep://watch, from "Vigiar a guild" on
+// the page and from the logon task, keeps the client in the tray reading only
+// who of the guild is online. It sends the list when it changes (at most every
+// watchGap) and every watchKeep while the game sends traffic; with the game
+// closed it sends nothing.
+var (
+	watchGap  = 10 * time.Second
+	watchKeep = 5 * time.Minute
+	// watchRelogAfter: game traffic for this long without the login's list
+	// means the game was already open; the player is asked once to relog.
+	watchRelogAfter = 30 * time.Second
+)
+
+type rosterSender interface {
+	SendRoster(ctx context.Context, r api.Roster) error
+}
+
+// watchLoop reads the roster from subscribe and sends it until stop or ctx ends.
+// relog is called once when the game was already logged in (no full list).
+func watchLoop(ctx context.Context, log *slog.Logger, subscribe func(handle func(protocol.Message)) error, send rosterSender, stop <-chan struct{}, now func() time.Time, relog func()) error {
+	var mu sync.Mutex
+	rd := roster.New()
+	dirty := false
+	var lastMsg, firstMsg time.Time
+	asked := false
+	if err := subscribe(func(m protocol.Message) {
+		mu.Lock()
+		defer mu.Unlock()
+		lastMsg = now()
+		if firstMsg.IsZero() {
+			firstMsg = lastMsg
+		}
+		if rd.Handle(m) {
+			dirty = true
+		}
+	}); err != nil {
+		return err
+	}
+	log.Info("guild watch started")
+	tick := time.NewTicker(watchGap)
+	defer tick.Stop()
+	var lastSent time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-stop:
+			return nil
+		case <-tick.C:
+		}
+		mu.Lock()
+		t := now()
+		due := dirty || (!lastSent.IsZero() && t.Sub(lastSent) >= watchKeep && t.Sub(lastMsg) < watchKeep)
+		r := rd.Roster()
+		askRelog := !asked && !r.Complete && !firstMsg.IsZero() && t.Sub(firstMsg) >= watchRelogAfter
+		if askRelog {
+			asked = true
+		}
+		mu.Unlock()
+		if askRelog && relog != nil {
+			log.Info("guild watch: game already logged in, asking to relog")
+			relog()
+		}
+		if !due {
+			continue
+		}
+		c, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := send.SendRoster(c, r)
+		cancel()
+		if err != nil {
+			// Kept dirty: the next tick tries again.
+			log.Warn("roster not sent", "err", err)
+			if watchRefused(err) {
+				return err
+			}
+			continue
+		}
+		mu.Lock()
+		dirty = false
+		mu.Unlock()
+		lastSent = t
+		log.Info("roster sent", "online", len(r.Online), "complete", r.Complete)
+	}
+}
+
+// watchRefused reports whether the app will never take the watch's sends.
+func watchRefused(err error) bool {
+	var up *api.UpgradeError
+	return api.HasCode(err, api.CodeInvalidToken) || errors.As(err, &up)
+}
+
+// watch turns the guild watch on: it makes the logon task (the process is
+// already elevated) and stays in the tray until "Parar vigia", which also
+// removes the task.
+func (a *App) watch(ctx context.Context, client *api.Client) error {
+	release, ok := acquireWatch()
+	if !ok {
+		a.log.Info("guild watch already running")
+		return nil
+	}
+	defer release()
+	if exe, err := installedExe(a.dir); err != nil {
+		a.log.Warn("guild watch: no installed client", "err", err)
+	} else if err := enableWatchTask(exe); err != nil {
+		a.log.Warn("guild watch: logon task not created", "err", err)
+	}
+	stop, stopOnce := stopChan()
+	var stopped atomic.Bool
+	tray, err := a.opts.UI.StartTray(i18n.T("trayWatch"), func() { stopped.Store(true); stopOnce() })
+	if err != nil {
+		a.log.Warn("tray", "err", err)
+	} else {
+		tray.Notify("GMKeep", i18n.T("notifyWatch"))
+		defer tray.Close()
+	}
+	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
+	start := sharedCapture()
+	subscribe := func(handle func(protocol.Message)) error {
+		var mu sync.Mutex
+		dec := protocol.NewDecoder(handle)
+		return start(func(ts time.Time, _ string, payload []byte) {
+			mu.Lock()
+			dec.Feed(ts, payload)
+			mu.Unlock()
+		})
+	}
+	relog := func() {
+		if tray != nil {
+			tray.Notify("GMKeep", i18n.T("notifyRelog"))
+		}
+	}
+	err = watchLoop(ctx, a.log, subscribe, client, stop, time.Now, relog)
+	if stopped.Load() {
+		// "Parar vigia": off until "Vigiar a guild" on the page again.
+		if derr := disableWatchTask(); derr != nil {
+			a.log.Warn("guild watch: logon task not removed", "err", derr)
+		}
+		a.log.Info("guild watch turned off")
+	}
+	return a.handleAuth(err)
+}

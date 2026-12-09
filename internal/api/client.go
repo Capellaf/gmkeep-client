@@ -264,6 +264,21 @@ func (c *Client) LiveTab(ctx context.Context, sessionID string, s ChestSnapshot)
 	return c.do(ctx, http.MethodPost, sessionPath(sessionID, "live"), body, nil, nil)
 }
 
+// Roster is who of the guild is online in the game, as the guild watch sees it
+// (ADR 0135 do GMKeep): Complete once the whole list of the game login was seen.
+type Roster struct {
+	Complete bool     `json:"complete"`
+	Online   []string `json:"online"`
+}
+
+// SendRoster sends the guild watch's online list.
+func (c *Client) SendRoster(ctx context.Context, r Roster) error {
+	if r.Online == nil {
+		r.Online = []string{}
+	}
+	return c.do(ctx, http.MethodPost, "/roster", r, nil, nil)
+}
+
 // VersionInfo is the answer to Version.
 type VersionInfo struct {
 	MinVersion    string `json:"min_version"`

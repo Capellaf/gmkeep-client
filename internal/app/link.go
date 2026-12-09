@@ -17,7 +17,7 @@ const Scheme = "gmkeep"
 
 // Link is a parsed gmkeep:// link.
 type Link struct {
-	Action    string   // "start", "live" or "pair"
+	Action    string   // "start", "live", "pair" or "watch"
 	SessionID string   // start, live: client_session id created by the app
 	Modes     []string // start: api.ModeChests and/or api.ModeZvZ
 	Only      []string // start: api.PartLoot and/or api.PartMeter; empty = every ZvZ reader
@@ -26,7 +26,8 @@ type Link struct {
 
 // ParseLink reads gmkeep://start?session=<id>[&modes=chests,zvz][&only=loot,meter],
 // gmkeep://live?session=<id> (the chest phase opened by the app, ADR 0114 §5)
-// and gmkeep://pair?code=<6 digits>. Without modes the session reads
+// gmkeep://pair?code=<6 digits> and gmkeep://watch (the guild watch, ADR 0135
+// do GMKeep). Without modes the session reads
 // everything; the readers off in the app send nothing. Without only, a ZvZ
 // reading runs both the loot and the meter readers.
 func ParseLink(raw string) (*Link, error) {
@@ -50,6 +51,9 @@ func ParseLink(raw string) (*Link, error) {
 			return nil, errors.New("invalid or missing pair code")
 		}
 		return &Link{Action: action, Code: code}, nil
+	}
+	if action == "watch" {
+		return &Link{Action: action}, nil
 	}
 	if action != "start" && action != "live" {
 		return nil, fmt.Errorf("unknown link action %q", action)

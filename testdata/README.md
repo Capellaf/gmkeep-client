@@ -41,3 +41,10 @@ Não há amostra de item pego de corpo nem de `evOtherGrabbedLoot` com `[3]=fals
 
 O objectId 25464 (o próprio jogador antes do `opJoin`) aparece no primeiro trecho sem nome: o leitor não deve
 atribuir esse dano a ninguém.
+
+## roster/
+
+| Arquivo | O que tem | Resultado esperado |
+| --- | --- | --- |
+| `login-e-entradas.jsonl` | Captura de 09/12/2026: `evGuildUpdate` do login, cortado em `[0]`, `[2]`, `[3]`, `[15]`, `[36]` (102 membros, 19 online); 3 `evGuildPlayerUpdated` de entrada de quem já estava online; 3 de saída (só Jogador14 estava online) | 19 online depois da lista, 18 no fim; só a saída do Jogador14 muda a lista |
+

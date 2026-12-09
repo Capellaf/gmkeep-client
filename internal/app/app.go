@@ -171,6 +171,10 @@ func (a *App) run(ctx context.Context) error {
 		}
 		return nil
 	}
+	if link.Action == "watch" {
+		// The guild watch has its own lock: it runs beside the readings.
+		return a.watch(ctx, client)
+	}
 	release, ok := a.waitInstance()
 	if !ok {
 		return errAlreadyReading
