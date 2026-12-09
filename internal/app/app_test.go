@@ -111,8 +111,8 @@ func TestInstallNeverDowngrades(t *testing.T) {
 }
 
 func TestSetupTexts(t *testing.T) {
-	if strings.Contains(pairPrompt, "Ferramentas") || !strings.Contains(pairPrompt, "Meus PCs") {
-		t.Fatalf("pair prompt = %q", pairPrompt)
+	if strings.Contains(pairPrompt(), "Ferramentas") || !strings.Contains(pairPrompt(), "Meus PCs") {
+		t.Fatalf("pair prompt = %q", pairPrompt())
 	}
 	got := updatedText("0.3.4", Installed{Previous: "0.3.1"})
 	want := "Cliente atualizado para a 0.3.4. A versão antiga (0.3.1) foi substituída e o arquivo baixado pode ser apagado. Este PC continua conectado."

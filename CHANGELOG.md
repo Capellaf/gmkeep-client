@@ -3,6 +3,11 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.5.0
+
+- O cliente fala português, inglês e espanhol: janelas, ícone da bandeja e avisos seguem o idioma do Windows
+  (português e espanhol quando o Windows está neles; inglês nos outros).
+
 ## 0.4.0
 
 - Leitura de loot e meter ao vivo: enquanto lê, o cliente manda ao GMKeep o que viu de novo (loot, mortes e o meter)

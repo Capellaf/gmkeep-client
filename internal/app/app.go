@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Capellaf/gmkeep-client/internal/i18n"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -67,16 +68,16 @@ var errCanceled = errors.New("canceled by the user")
 func Run(ctx context.Context, opts Options) int {
 	dir, err := DataDir()
 	if err != nil {
-		opts.UI.Error("Não encontrei a pasta de dados do Windows: " + err.Error())
+		opts.UI.Error(i18n.T("dataDirMissing", err.Error()))
 		return 1
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		opts.UI.Error("Não consegui criar " + dir + ": " + err.Error())
+		opts.UI.Error(i18n.T("mkdirFailed", dir, err.Error()))
 		return 1
 	}
 	logFile, err := os.OpenFile(filepath.Join(dir, "gmkeep-client.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		opts.UI.Error("Não consegui abrir o log: " + err.Error())
+		opts.UI.Error(i18n.T("logFailed", err.Error()))
 		return 1
 	}
 	defer logFile.Close()
@@ -129,7 +130,7 @@ func (a *App) run(ctx context.Context) error {
 		if _, err := a.pair(ctx, link.Code); err != nil {
 			return err
 		}
-		a.opts.UI.Info(pairedText)
+		a.opts.UI.Info(pairedText())
 		return nil
 	}
 
@@ -148,9 +149,9 @@ func (a *App) run(ctx context.Context) error {
 		if err != nil {
 			a.log.Warn("pending batches not sent", "err", err)
 		}
-		msg := pairedText
+		msg := pairedText()
 		if paired {
-			msg = connectedText
+			msg = connectedText()
 		}
 		if inst.Updated {
 			msg = updatedText(a.opts.Version, inst) + "\n\n" + msg
@@ -186,12 +187,12 @@ func (a *App) run(ctx context.Context) error {
 // until "Concluir" on the page, "Parar leitura" in the tray or 30 min idle.
 func (a *App) live(ctx context.Context, runner *session.Runner, link *Link) error {
 	stop, stopOnce := stopChan()
-	tray, err := a.opts.UI.StartTray("GMKeep: abra o baú da guild", stopOnce)
+	tray, err := a.opts.UI.StartTray(i18n.T("trayChest"), stopOnce)
 	if err != nil {
 		a.log.Warn("tray", "err", err)
 		tray = nil
 	} else {
-		tray.Notify("GMKeep", "Abra o baú da guild para comparar o loot.")
+		tray.Notify("GMKeep", i18n.T("notifyChest"))
 		defer tray.Close()
 	}
 	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
@@ -242,15 +243,15 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 	}()
 
 	stop, stopOnce := stopChan()
-	tray, err := a.opts.UI.StartTray("GMKeep: lendo o jogo", stopOnce)
+	tray, err := a.opts.UI.StartTray(i18n.T("trayReading"), stopOnce)
 	if err != nil {
 		a.log.Warn("tray", "err", err)
 		tray = nil
 	} else {
 		go func() {
 			if n := a.checkUpdate(ctx, a.client); n != nil {
-				tray.SetTip("GMKeep: lendo o jogo · versão " + n.Latest + " disponível")
-				tray.Notify("Versão nova do GMKeep", "Baixe a "+n.Latest+" pelo GMKeep (Meus PCs) depois desta leitura.")
+				tray.SetTip(i18n.T("trayUpdate", n.Latest))
+				tray.Notify(i18n.T("updateTitle"), i18n.T("updateBody", n.Latest))
 			}
 		}()
 	}
@@ -280,27 +281,27 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 		return err
 	}
 	if tray != nil {
-		tray.SetTip("GMKeep: enviando a leitura")
+		tray.SetTip(i18n.T("traySending"))
 	}
 	if reason == session.StoppedByExit {
 		return nil // sent on the next start
 	}
 	if reason == session.StoppedByCancel {
-		a.notifyAndLinger(tray, "Leitura cancelada", "Nada desta leitura foi enviado ao GMKeep.")
+		a.notifyAndLinger(tray, i18n.T("cancelledTitle"), i18n.T("cancelledBody"))
 		return nil
 	}
 	next, err := runner.Finish(context.WithoutCancel(ctx), link.SessionID)
 	if api.HasCode(err, api.CodeSessionClosed) || api.HasCode(err, api.CodeSessionNotFound) {
 		// Cancelled or closed on the page between the last heartbeat and the stop: nothing to show as an error.
 		a.log.Info("reading closed in GMKeep; nothing sent", "session", link.SessionID)
-		a.notifyAndLinger(tray, "Leitura encerrada no GMKeep", "Ela foi cancelada ou encerrada na página; nada foi enviado.")
+		a.notifyAndLinger(tray, i18n.T("closedTitle"), i18n.T("closedBody"))
 		return nil
 	}
 	if err != nil {
 		return a.handleAuth(err)
 	}
 	if next == nil || next.Phase != api.PhaseChestLive || next.SessionID == "" {
-		a.notifyAndLinger(tray, "Leitura enviada", "O GMKeep recebeu a leitura. Acompanhe na página do GMKeep.")
+		a.notifyAndLinger(tray, i18n.T("sentTitle"), i18n.T("sentBody"))
 		return nil
 	}
 
@@ -311,11 +312,11 @@ func (a *App) read(ctx context.Context, runner *session.Runner, link *Link) erro
 		tray = nil
 	}
 	liveStop, liveStopOnce := stopChan()
-	if t, err := a.opts.UI.StartTray("GMKeep: abra o baú da guild", liveStopOnce); err != nil {
+	if t, err := a.opts.UI.StartTray(i18n.T("trayChest"), liveStopOnce); err != nil {
 		a.log.Warn("tray", "err", err)
 	} else {
 		tray = t
-		tray.Notify("Leitura enviada", "Agora abra o baú da guild para comparar o loot.")
+		tray.Notify(i18n.T("sentTitle"), i18n.T("sentChestBody"))
 	}
 	reason, err = runner.ChestLive(ctx, next.SessionID, start, liveStop)
 	if err != nil {
@@ -398,7 +399,7 @@ func (a *App) ensureToken(ctx context.Context) (string, error) {
 func (a *App) pair(ctx context.Context, code string) (string, error) {
 	client := api.NewClient(a.opts.BaseURL, "", a.opts.Version)
 	name, _ := os.Hostname()
-	prompt := pairPrompt
+	prompt := pairPrompt()
 	helpURL := strings.TrimRight(a.opts.BaseURL, "/") + "/cliente"
 	for {
 		if code == "" {
@@ -408,14 +409,14 @@ func (a *App) pair(ctx context.Context, code string) (string, error) {
 			}
 			code = digitsOnly(typed)
 			if len(code) != 6 {
-				prompt = "O código tem 6 dígitos.\n" + pairSteps
+				prompt = i18n.T("codeLength") + "\n" + i18n.T("pairSteps")
 				code = ""
 				continue
 			}
 		}
 		res, err := client.Pair(ctx, code, name)
 		if api.HasCode(err, api.CodeInvalidCode) {
-			prompt = "Código inválido ou vencido (vale 10 minutos e uma vez só).\n" + pairSteps
+			prompt = i18n.T("codeInvalid") + "\n" + i18n.T("pairSteps")
 			code = ""
 			continue
 		}
@@ -431,33 +432,23 @@ func (a *App) pair(ctx context.Context, code string) (string, error) {
 }
 
 // Texts of the setup windows (ADR 0119): what to do with the code and that
-// the client opens by itself from GMKeep.
-const (
-	pairSteps = "1. No GMKeep, abra a guild e entre em Meus PCs.\n" +
-		"2. Clique em Gerar código.\n" +
-		"3. Digite aqui os 6 números e clique em Conectar."
-	pairPrompt = "O cliente está instalado. Falta conectar este PC à sua conta:\n" + pairSteps
-	howToRead  = "Para ler, clique no GMKeep em \"Ler baús agora\" (Financeiro › Baús), \"Iniciar logger\" (evento) " +
-		"ou no Logger: o cliente abre sozinho e pede permissão de administrador ao Windows (clique em Sim)."
-	pairedText = "Pronto, este PC está conectado ao GMKeep.\n\n" +
-		"Você não precisa abrir o cliente de novo. " + howToRead + "\n\n" +
-		"Pode apagar o arquivo baixado: o cliente fica instalado no seu usuário."
-	connectedText = "Este PC já está conectado ao GMKeep e você não precisa abrir o cliente. " + howToRead
-)
+// the client opens by itself from GMKeep. In the Windows language (i18n).
+func pairPrompt() string    { return i18n.T("pairIntro") + "\n" + i18n.T("pairSteps") }
+func pairedText() string    { return i18n.T("paired", i18n.T("howToRead")) }
+func connectedText() string { return i18n.T("connected", i18n.T("howToRead")) }
 
 func updatedText(version string, inst Installed) string {
-	msg := "Cliente atualizado para a " + version + "."
+	msg := i18n.T("updated", version)
 	if inst.Previous != "" {
-		msg += " A versão antiga (" + inst.Previous + ") foi substituída e o arquivo baixado pode ser apagado."
+		msg += i18n.T("updatedFrom", inst.Previous)
 	} else {
-		msg += " A versão antiga foi substituída e o arquivo baixado pode ser apagado."
+		msg += i18n.T("updatedPlain")
 	}
-	return msg + " Este PC continua conectado."
+	return msg + i18n.T("stillConnected")
 }
 
 func olderText(version, installed string) string {
-	return "Este arquivo é a versão " + version + ", mais antiga que a " + installed + " instalada. " +
-		"A instalada continua valendo, e este arquivo pode ser apagado."
+	return i18n.T("older", version, installed)
 }
 
 // handleAuth forgets a revoked token, so the next start asks for a new code.
@@ -485,17 +476,17 @@ func userMessage(err error) string {
 	var up *api.UpgradeError
 	switch {
 	case errors.As(err, &up):
-		return "Esta versão do cliente GMKeep é antiga. Baixe a nova em: " + up.DownloadURL
+		return i18n.T("errUpgrade", up.DownloadURL)
 	case api.HasCode(err, api.CodeInvalidToken):
-		return "Este PC foi desconectado do GMKeep. Abra o cliente de novo para conectar com um código novo."
+		return i18n.T("errToken")
 	case api.HasCode(err, api.CodeSessionClosed):
-		return "Esta leitura já foi encerrada ou cancelada no GMKeep. Inicie uma nova pela página."
+		return i18n.T("errClosed")
 	case api.IsRefused(err):
-		return "O GMKeep recusou esta leitura e ela não será reenviada. Atualize o cliente e leia de novo pela página."
+		return i18n.T("errRefused")
 	case errors.Is(err, errNeedAdmin):
-		return "A leitura precisa de permissão de administrador. Clique em \"Iniciar leitura\" de novo e aceite o aviso do Windows."
+		return i18n.T("errAdmin")
 	case errors.Is(err, errAlreadyReading):
-		return "Já há uma leitura em andamento neste PC e ela continua aberta no GMKeep. Pare ou cancele a atual pela página ou pelo ícone da bandeja e inicie de novo."
+		return i18n.T("errAlready")
 	}
-	return "O cliente GMKeep encontrou um erro: " + err.Error() + "\nO que não foi enviado vai na próxima vez que o cliente abrir."
+	return i18n.T("errGeneric", err.Error())
 }

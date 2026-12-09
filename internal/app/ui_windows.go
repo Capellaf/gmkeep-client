@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"github.com/Capellaf/gmkeep-client/internal/i18n"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -271,7 +272,7 @@ func (winUI) AskPairCode(prompt, helpURL string) (string, bool) {
 	const w, h = 440, 250
 	sx, _, _ := procGetSystemMetrics.Call(smCxScreen)
 	sy, _, _ := procGetSystemMetrics.Call(smCyScreen)
-	hwnd, err := createWindow(wsExTopmost, pairClassName, "GMKeep: conectar este PC", wsCaption|wsSysMenu,
+	hwnd, err := createWindow(wsExTopmost, pairClassName, i18n.T("pairTitle"), wsCaption|wsSysMenu,
 		int32(sx)/2-w/2, int32(sy)/2-h/2, w, h, 0, 0)
 	if err != nil {
 		return "", false
@@ -285,9 +286,9 @@ func (winUI) AskPairCode(prompt, helpURL string) (string, bool) {
 	child(0, "STATIC", prompt, 0, 16, 14, 400, 84, 0)
 	edit := child(wsExClient, "EDIT", "", wsTabStop|esCenter|esNumber, 160, 106, 110, 26, 10)
 	procSendMessage.Call(edit, emLimitText, 6, 0)
-	child(0, "BUTTON", "Abrir Meus PCs", wsTabStop, 16, 156, 130, 30, idHelp)
-	child(0, "BUTTON", "Conectar", wsTabStop|bsDefPush, 210, 156, 96, 30, idOK)
-	child(0, "BUTTON", "Cancelar", wsTabStop, 314, 156, 96, 30, idCancel)
+	child(0, "BUTTON", i18n.T("openMyPCs"), wsTabStop, 16, 156, 130, 30, idHelp)
+	child(0, "BUTTON", i18n.T("connect"), wsTabStop|bsDefPush, 210, 156, 96, 30, idOK)
+	child(0, "BUTTON", i18n.T("cancel"), wsTabStop, 314, 156, 96, 30, idCancel)
 
 	var code string
 	var ok bool
@@ -440,10 +441,10 @@ func (t *winTray) showMenu() bool {
 	t.mu.Lock()
 	stopped := t.stopped
 	t.mu.Unlock()
-	label := "Parar leitura"
+	label := i18n.T("stopReading")
 	flags := uintptr(mfString)
 	if stopped {
-		label, flags = "Enviando a leitura…", mfString|mfGrayed
+		label, flags = i18n.T("sendingReading"), mfString|mfGrayed
 	}
 	procAppendMenu.Call(menu, flags, idStop, uintptr(unsafe.Pointer(utf16(label))))
 	var pt point

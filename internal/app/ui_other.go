@@ -5,6 +5,7 @@ package app
 import (
 	"bufio"
 	"fmt"
+	"github.com/Capellaf/gmkeep-client/internal/i18n"
 	"os"
 	"strings"
 )
@@ -35,7 +36,7 @@ func (consoleUI) Info(msg string)  { fmt.Println(msg) }
 func (consoleUI) Error(msg string) { fmt.Fprintln(os.Stderr, msg) }
 
 func (consoleUI) StartTray(tip string, onStop func()) (Tray, error) {
-	fmt.Println(tip + " (Enter para parar)")
+	fmt.Println(tip + " " + i18n.T("consoleStop"))
 	go func() {
 		bufio.NewReader(os.Stdin).ReadString('\n')
 		onStop()
