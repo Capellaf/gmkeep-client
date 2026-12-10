@@ -207,3 +207,30 @@ func TestHashAcrossReaders(t *testing.T) {
 		t.Fatal("the same pick-up in the same second must give the same hash")
 	}
 }
+
+// The objects of the new map are decoded a few ms before the opJoin (its
+// response comes in fragments): they stay; what is older is dropped.
+func TestObjectsJustBeforeJoinStay(t *testing.T) {
+	corpseGUID := []byte{1}
+	joinAt := func(ts time.Time) protocol.Message {
+		m := join(1, "Eu", "")
+		m.Time = ts
+		return m
+	}
+	for _, tc := range []struct {
+		name   string
+		before time.Duration
+		want   int
+	}{{"just before", 3 * time.Millisecond, 1}, {"old map", time.Minute, 0}} {
+		b := run(New(), []protocol.Message{
+			event(t0.Add(-tc.before), evNewLoot, map[byte]any{0: int64(700), 3: "Morto"}),
+			event(t0.Add(-tc.before), evNewEquipmentItem, map[byte]any{0: int64(801), 1: int16(6463), 2: int16(1), 7: byte(4)}),
+			joinAt(t0),
+			event(t0.Add(time.Second), evAttachItemContainer, map[byte]any{0: int64(700), 1: corpseGUID, 3: []int16{801}}),
+			event(t0.Add(time.Second), evInventoryPutItem, map[byte]any{0: int64(801), 2: []byte{2}}),
+		})
+		if len(b.Loot) != tc.want {
+			t.Errorf("%s: loot = %+v, want %d", tc.name, b.Loot, tc.want)
+		}
+	}
+}

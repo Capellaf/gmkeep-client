@@ -3,6 +3,14 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.7.1
+
+- Meter: quem já estava na tela quando você trocava de mapa ficava sem dano, cura e dano recebido até sair e voltar
+  para a sua tela; agora conta desde a entrada no mapa. Quem já estava perto quando a leitura começou passa a contar
+  desde o início assim que aparece de novo no mesmo mapa, e o seu próprio dano antes da primeira troca de mapa também
+  entra.
+- Loot: corpos e itens que já estavam no mapa novo ao entrar não se perdem mais na troca de mapa.
+
 ## 0.7.0
 
 - O cliente abre com o Windows e fica no ícone da bandeja, sem pedir administrador nem código. "Sair" no ícone fecha

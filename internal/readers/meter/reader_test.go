@@ -164,3 +164,77 @@ func TestWeaponFromEquipment(t *testing.T) {
 		t.Errorf("weapons = %v, want none", r.weapons)
 	}
 }
+
+var t0 = time.Date(2026, 12, 10, 20, 27, 1, 0, time.UTC)
+
+func at(m protocol.Message, ts time.Time) protocol.Message {
+	m.Time = ts
+	return m
+}
+
+// The opJoin response comes in fragments, so the evNewCharacter of the
+// players already in the new map are decoded a few ms before it: their
+// names stay. A name from the old map (older than that) goes.
+func TestNamesJustBeforeJoinStay(t *testing.T) {
+	m := run([]protocol.Message{
+		at(character(2, "Antigo", "H"), t0.Add(-time.Minute)),
+		at(character(3, "Novo", "G"), t0.Add(-2*time.Millisecond)),
+		at(join(1, "Eu", "G"), t0),
+		hit(4, 3, -100, 1000),
+		hit(4, 2, -50, 1001),
+	})
+	got := byName(m)
+	if got["Novo"].Damage != 100 || got["Novo"].GuildName != "G" {
+		t.Errorf("Novo = %+v, want damage 100", got["Novo"])
+	}
+	if _, ok := got["Antigo"]; ok {
+		t.Errorf("Antigo counted after the map change: %+v", got["Antigo"])
+	}
+}
+
+// A player already on screen when the reading started has no name until an
+// evNewCharacter in the same map; what was counted before goes to the name,
+// with the hashes. A mob (evNewMob) never counts.
+func TestNamedLaterInTheSameMap(t *testing.T) {
+	m := run([]protocol.Message{
+		join(1, "Eu", "G"),
+		{Kind: protocol.Event, Code: evNewMob, Params: map[byte]any{0: int64(9)}},
+		hit(1, 5, -40, 1000), // 5 not named yet
+		hit(5, 9, -30, 1001), // mob hits 5
+		hit(9, 5, -20, 1002), // 5 hits the mob
+		character(5, "Tarde", "G"),
+		hit(1, 5, -10, 1003),
+	})
+	got := byName(m)
+	if p := got["Tarde"]; p.Damage != 70 || p.DamageTaken != 30 {
+		t.Errorf("Tarde = %+v, want damage 70, taken 30", p)
+	}
+	if p := got["Eu"]; p.DamageTaken != 50 {
+		t.Errorf("Eu = %+v, want taken 50", p)
+	}
+	if len(m.EventsHashes) != 4 {
+		t.Errorf("hashes = %d, want 4", len(m.EventsHashes))
+	}
+	if len(m.Players) != 2 {
+		t.Errorf("players = %+v, want 2", m.Players)
+	}
+}
+
+// Reading started in the middle of a map: the own objectId comes from
+// evUpdateMoney, and what it did goes to the own name at the next opJoin.
+func TestOwnPlayerBeforeFirstJoin(t *testing.T) {
+	m := run([]protocol.Message{
+		{Kind: protocol.Event, Code: evUpdateMoney, Params: map[byte]any{0: int64(7), 1: int64(123)}},
+		hit(50, 7, -25, 1000),
+		hit(7, 7, 15, 1001),
+		hit(50, 8, -99, 1002), // someone never named: dropped at the opJoin
+		join(1, "Eu", "G"),
+	})
+	got := byName(m)
+	if p := got["Eu"]; p.Damage != 25 || p.Healing != 15 {
+		t.Errorf("Eu = %+v, want damage 25, healing 15", p)
+	}
+	if len(m.Players) != 1 || len(m.EventsHashes) != 2 {
+		t.Errorf("players = %+v, hashes = %d; want 1 player, 2 hashes", m.Players, len(m.EventsHashes))
+	}
+}

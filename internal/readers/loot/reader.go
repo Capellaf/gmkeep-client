@@ -97,9 +97,11 @@ type Reader struct {
 	deadNames       map[string]bool
 	chestNames      map[string]string // internal name of a chest seen → label
 
-	// Valid only in the current map; cleared on opJoin.
-	corpses    map[int64]string // corpse objectId (evNewLoot) → dead player
-	chests     map[int64]string // loot chest objectId → label
+	// Valid only in the current map; cleared on opJoin, except what came
+	// just before it (joinGrace).
+	born       map[int64]time.Time // when each objectId below was seen
+	corpses    map[int64]string    // corpse objectId (evNewLoot) → dead player
+	chests     map[int64]string    // loot chest objectId → label
 	items      map[int64]item
 	fromCorpse map[int64]corpseItem // item objectId → corpse or chest it lies in
 
@@ -123,10 +125,41 @@ func New() *Reader {
 }
 
 func (r *Reader) resetMap() {
+	r.born = map[int64]time.Time{}
 	r.corpses = map[int64]string{}
 	r.chests = map[int64]string{}
 	r.items = map[int64]item{}
 	r.fromCorpse = map[int64]corpseItem{}
+}
+
+// joinGrace: the opJoin response is large and comes in fragments, so the
+// objects of the new map (evNewCharacter, evNewEquipmentItem, evNewLoot...)
+// are decoded a few ms before it. What was seen this close before the opJoin
+// belongs to the new map and stays.
+const joinGrace = 3 * time.Second
+
+// newMap starts the map of an opJoin seen at t, keeping what came just before it.
+func (r *Reader) newMap(t time.Time) {
+	born, corpses, chests, items, from := r.born, r.corpses, r.chests, r.items, r.fromCorpse
+	r.resetMap()
+	for id, at := range born {
+		if at.IsZero() || t.Sub(at) > joinGrace {
+			continue
+		}
+		r.born[id] = at
+		if v, ok := corpses[id]; ok {
+			r.corpses[id] = v
+		}
+		if v, ok := chests[id]; ok {
+			r.chests[id] = v
+		}
+		if v, ok := items[id]; ok {
+			r.items[id] = v
+		}
+		if v, ok := from[id]; ok {
+			r.fromCorpse[id] = v
+		}
+	}
 }
 
 // Mode returns the session mode that turns this reader on.
@@ -139,7 +172,7 @@ func (*Reader) Part() string { return api.PartLoot }
 func (r *Reader) Handle(m protocol.Message) {
 	p := m.Params
 	if m.Kind == protocol.Response && m.Code == opJoin {
-		r.resetMap()
+		r.newMap(m.Time)
 		r.self, r.selfGuild = strParam(p, 2), strParam(p, 58)
 		if r.self != "" {
 			r.guilds[r.self] = r.selfGuild
@@ -152,6 +185,7 @@ func (r *Reader) Handle(m protocol.Message) {
 		if id, ok := intParam(p, 1); ok {
 			if _, known := r.chests[id]; !known {
 				r.chests[id] = chestOther
+				r.born[id] = m.Time
 			}
 		}
 		return
@@ -177,16 +211,19 @@ func (r *Reader) Handle(m protocol.Message) {
 			}
 		}
 		r.items[id] = it
+		r.born[id] = m.Time
 	case evNewLoot:
 		if id, ok := intParam(p, 0); ok {
 			owner := strParam(p, 3)
 			r.corpses[id] = owner
+			r.born[id] = m.Time
 			r.deadNames[owner] = true
 		}
 	case evNewLootChest, evNewTreasureChest, evNewMatchLootChest:
 		if id, ok := intParam(p, 0); ok {
 			label := chestLabel(p)
 			r.chests[id] = label
+			r.born[id] = m.Time
 			for _, v := range p {
 				if s, ok := v.(string); ok && s != "" {
 					r.chestNames[s] = label
@@ -211,6 +248,7 @@ func (r *Reader) Handle(m protocol.Message) {
 				continue
 			}
 			r.fromCorpse[it] = corpseItem{owner: owner, container: container, chest: !isCorpse}
+			r.born[it] = m.Time
 		}
 	case evInventoryPutItem:
 		id, _ := intParam(p, 0)
