@@ -104,6 +104,9 @@ func (a *liveAPI) Import(context.Context, *api.Batch) (*api.ImportResponse, erro
 }
 func (a *liveAPI) LiveVault(context.Context, string, api.Vault) error       { return nil }
 func (a *liveAPI) LiveTab(context.Context, string, api.ChestSnapshot) error { return nil }
+func (a *liveAPI) Reprocess(context.Context, string, *api.Meter) (*api.ReprocessResponse, error) {
+	return &api.ReprocessResponse{}, nil
+}
 
 // growingReader is a loot reader that sees one more loot every time it is asked.
 type growingReader struct {

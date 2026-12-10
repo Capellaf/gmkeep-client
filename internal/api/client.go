@@ -233,6 +233,41 @@ func (c *Client) Import(ctx context.Context, b *Batch) (*ImportResponse, error) 
 	return &out, nil
 }
 
+// ReprocessResponse answers Reprocess: duplicate when this version already sent it.
+type ReprocessResponse struct {
+	SessionID string `json:"session_id"`
+	Duplicate bool   `json:"duplicate"`
+	Players   int    `json:"players"`
+}
+
+// Reprocess sends the meter of an imported session again, rebuilt from the raw
+// capture by this client version (ADR 0148 §8). The app keeps the larger
+// number per player, once per session and version.
+func (c *Client) Reprocess(ctx context.Context, sessionID string, m *Meter) (*ReprocessResponse, error) {
+	body := struct {
+		SessionID     string `json:"session_id"`
+		ClientVersion string `json:"client_version"`
+		Meter         *Meter `json:"meter"`
+	}{SessionID: sessionID, ClientVersion: c.ClientVersion, Meter: m}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	if _, err := zw.Write(raw); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	var out ReprocessResponse
+	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "reprocess"), gz.Bytes(), map[string]string{"Content-Encoding": "gzip"}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Vault is the header of a guild chest: where it is and its tabs.
 type Vault struct {
 	Location string     `json:"location"`

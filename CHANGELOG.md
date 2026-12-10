@@ -3,6 +3,13 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.8.0
+
+- Meter: o cliente manda cada golpe (quem, em quem, quando e quanto), e não só o total de cada jogador, para que o
+  GMKeep junte o que vários leitores viram sem perder dado. Precisa do GMKeep atualizado.
+- Meter: as leituras de ZvZ dos últimos 7 dias feitas antes da 0.7.1 são refeitas da captura guardada no PC e enviadas
+  de novo, sozinhas, na primeira vez que o cliente abre.
+
 ## 0.7.1
 
 - Meter: quem já estava na tela quando você trocava de mapa ficava sem dano, cura e dano recebido até sair e voltar

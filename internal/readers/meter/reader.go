@@ -6,11 +6,12 @@
 package meter
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/Capellaf/gmkeep-client/internal/api"
@@ -40,11 +41,27 @@ type player struct {
 const joinGrace = 3 * time.Second
 
 type totals struct {
-	guild, weapon                string
+	name, guild                  string
 	damage, healing, damageTaken float64
-	// hashes of the events counted while the objectId had no name (pending
-	// only): they are sent once the name comes.
-	hashes []string
+	// alias is the named totals pending ones moved to once the objectId got a
+	// name: the hits recorded before that go with that name.
+	alias *totals
+}
+
+// final follows the aliases to the totals that hold the name, if any.
+func (t *totals) final() *totals {
+	for t.alias != nil {
+		t = t.alias
+	}
+	return t
+}
+
+// hitRec is one counted health change, sent golpe por golpe (ADR 0148 §1).
+// causer and target are nil when that side is absent or a mob.
+type hitRec struct {
+	at, spell      int64
+	delta          float64
+	causer, target *totals
 }
 
 // Reader is the meter reader.
@@ -79,8 +96,7 @@ type Reader struct {
 	selfKnown bool
 
 	seen   map[string]struct{}
-	hashes []string
-	sent   map[string]bool
+	hits   []hitRec
 	totals map[string]*totals
 }
 
@@ -92,7 +108,6 @@ func New() *Reader {
 		players: map[int64]player{},
 		pending: map[int64]*totals{},
 		mobs:    map[int64]bool{},
-		sent:    map[string]bool{},
 		weapons: map[string]string{},
 		seen:    map[string]struct{}{},
 		totals:  map[string]*totals{},
@@ -191,21 +206,12 @@ func (r *Reader) name(id int64, name, guild string, at time.Time) {
 	}
 }
 
+// addPending moves the pending totals o to the named t; the hits of o go with t's name.
 func (r *Reader) addPending(t, o *totals) {
 	t.damage += o.damage
 	t.healing += o.healing
 	t.damageTaken += o.damageTaken
-	for _, h := range o.hashes {
-		r.emit(h)
-	}
-}
-
-// emit adds h to the hashes sent, once.
-func (r *Reader) emit(h string) {
-	if !r.sent[h] {
-		r.sent[h] = true
-		r.hashes = append(r.hashes, h)
-	}
+	o.alias = t
 }
 
 // change applies one health change: delta < 0 is damage, > 0 is healing.
@@ -229,42 +235,30 @@ func (r *Reader) change(target, at int64, delta float64, causer int64, hasCauser
 		return
 	}
 
-	// Names stand for objectIds so another reader gets the same hash.
+	// A retransmission repeats the server time: counted once.
 	key := fmt.Sprintf("%s|%s|%d|%g|%d", label(target, tp, true), label(causer, cp, hasCauser), spell, delta, at)
-	sum := sha256.Sum256([]byte(key))
-	h := hex.EncodeToString(sum[:])
-	if _, dup := r.seen[h]; dup {
+	if _, dup := r.seen[key]; dup {
 		return
 	}
-	r.seen[h] = struct{}{}
+	r.seen[key] = struct{}{}
 
-	// The hash goes now when a named player counts it, otherwise with the
-	// pending totals once a name comes.
-	var touched []*totals
-	named := false
-	if dealt || healed {
-		t := r.of(causer, cp)
-		if healed {
-			t.healing += delta
-		} else {
-			t.damage -= delta
-		}
-		touched = append(touched, t)
-		named = named || cp.name != ""
+	h := hitRec{at: at, spell: spell, delta: delta}
+	if causerOK {
+		h.causer = r.of(causer, cp)
+	}
+	if !r.mobs[target] {
+		h.target = r.of(target, tp)
+	}
+	if dealt {
+		h.causer.damage -= delta
+	}
+	if healed {
+		h.causer.healing += delta
 	}
 	if taken {
-		t := r.of(target, tp)
-		t.damageTaken -= delta
-		touched = append(touched, t)
-		named = named || tp.name != ""
+		h.target.damageTaken -= delta
 	}
-	if named {
-		r.emit(h)
-		return
-	}
-	for _, t := range touched {
-		t.hashes = append(t.hashes, h)
-	}
+	r.hits = append(r.hits, h)
 }
 
 // of returns the totals of objectId id: the player's when named, otherwise
@@ -294,7 +288,7 @@ func label(id int64, p player, present bool) string {
 func (r *Reader) player(p player) *totals {
 	t := r.totals[p.name]
 	if t == nil {
-		t = &totals{}
+		t = &totals{name: p.name}
 		r.totals[p.name] = t
 	}
 	if p.guild != "" {
@@ -303,9 +297,10 @@ func (r *Reader) player(p player) *totals {
 	return t
 }
 
-// Contribute adds the meter part to the batch.
+// Contribute adds the meter part to the batch: the totals and, except in a
+// preview (the live heartbeat), every hit with a named side (ADR 0148 §1).
 func (r *Reader) Contribute(b *api.Batch) {
-	m := &api.Meter{Players: []api.MeterPlayer{}, EventsHashes: append([]string{}, r.hashes...)}
+	m := &api.Meter{Players: []api.MeterPlayer{}}
 	for name, t := range r.totals {
 		m.Players = append(m.Players, api.MeterPlayer{
 			Name:         name,
@@ -317,6 +312,44 @@ func (r *Reader) Contribute(b *api.Batch) {
 		})
 	}
 	sort.Slice(m.Players, func(i, j int) bool { return m.Players[i].Name < m.Players[j].Name })
-	sort.Strings(m.EventsHashes)
+	if !b.Preview {
+		m.Hits = r.hitColumns(m.Players)
+	}
 	b.Meter = m
+}
+
+// hitColumns lays the hits out in columns, by server time: names come from
+// the players (index in Names), -1 for a side with no name.
+func (r *Reader) hitColumns(players []api.MeterPlayer) *api.MeterHits {
+	out := &api.MeterHits{Names: []api.MeterName{}, At: []int64{}, Causer: []int{}, Target: []int{}, Spell: []int64{}, Delta: []json.Number{}}
+	index := map[string]int{}
+	for _, p := range players {
+		index[p.Name] = len(out.Names)
+		out.Names = append(out.Names, api.MeterName{Name: p.Name, GuildName: p.GuildName, WeaponItemID: p.WeaponItemID})
+	}
+	side := func(t *totals) int {
+		if t == nil {
+			return -1
+		}
+		if i, ok := index[t.final().name]; ok && t.final().name != "" {
+			return i
+		}
+		return -1
+	}
+	hits := slices.Clone(r.hits)
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].at < hits[j].at })
+	prev := int64(0)
+	for _, h := range hits {
+		c, t := side(h.causer), side(h.target)
+		if c < 0 && t < 0 {
+			continue
+		}
+		out.At = append(out.At, h.at-prev)
+		prev = h.at
+		out.Causer = append(out.Causer, c)
+		out.Target = append(out.Target, t)
+		out.Spell = append(out.Spell, h.spell)
+		out.Delta = append(out.Delta, json.Number(strconv.FormatFloat(h.delta, 'g', -1, 32)))
+	}
+	return out
 }

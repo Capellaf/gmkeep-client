@@ -157,6 +157,10 @@ func (a *App) run(ctx context.Context) error {
 		if err != nil {
 			a.log.Warn("pending batches not sent", "err", err)
 		}
+		// Readings sent before the meter fix get it rebuilt from the capture (ADR 0148 §8).
+		if err := runner.ReprocessOld(ctx); err != nil {
+			a.log.Warn("old meters not sent again", "err", err)
+		}
 		msg := pairedText()
 		if paired {
 			msg = connectedText()

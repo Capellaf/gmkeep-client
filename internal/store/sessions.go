@@ -46,6 +46,9 @@ type Meta struct {
 	// again by this client version (RefusedBy).
 	RefusedAt time.Time `json:"refused_at,omitzero"`
 	RefusedBy string    `json:"refused_by,omitempty"`
+	// ReprocessedBy is the client version that sent the meter again, rebuilt
+	// from the raw capture (ADR 0148 §8); it is not sent again after that.
+	ReprocessedBy string `json:"reprocessed_by,omitempty"`
 }
 
 // Pending reports whether the session still has a batch to build or send.

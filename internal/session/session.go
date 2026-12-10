@@ -37,6 +37,7 @@ type API interface {
 	Import(ctx context.Context, b *api.Batch) (*api.ImportResponse, error)
 	LiveVault(ctx context.Context, sessionID string, v api.Vault) error
 	LiveTab(ctx context.Context, sessionID string, s api.ChestSnapshot) error
+	Reprocess(ctx context.Context, sessionID string, m *api.Meter) (*api.ReprocessResponse, error)
 }
 
 // StartCapture starts the passive capture, calling handle for every game
@@ -366,7 +367,7 @@ func (l *liveSender) next(b *api.Batch) *api.LiveDelta {
 	}
 	if b.Meter != nil && len(b.Meter.Players) > 0 {
 		if raw, err := json.Marshal(b.Meter.Players); err == nil && string(raw) != l.meter {
-			d.Meter = &api.Meter{Players: b.Meter.Players, EventsHashes: []string{}}
+			d.Meter = &api.Meter{Players: b.Meter.Players}
 			l.pending.meter = string(raw)
 		}
 	}
@@ -435,6 +436,7 @@ func (c *counter) snapshot() *api.Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	b := api.NewBatch("", "", nil, time.Time{}, time.Time{})
+	b.Preview = true
 	for _, rd := range c.readers {
 		rd.Contribute(b)
 	}

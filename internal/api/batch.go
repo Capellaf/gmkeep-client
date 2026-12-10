@@ -40,6 +40,9 @@ type Batch struct {
 	// ImportHash identifies the batch content; the server ignores a repeated
 	// import with the same hash. Set it with Seal.
 	ImportHash string `json:"import_hash"`
+	// Preview is a batch built for the live heartbeat: the meter goes without
+	// its hits. Never sent.
+	Preview bool `json:"-"`
 }
 
 // ChestSnapshot is one guild chest tab as read in the game (chest_snapshot).
@@ -63,11 +66,31 @@ type ChestItem struct {
 	EstValue *int64 `json:"est_value,omitempty"`
 }
 
-// Meter is the damage, healing and damage taken this reader saw. EventsHashes
-// lets the server count each game event once across readers.
+// Meter is the damage, healing and damage taken this reader saw: the totals
+// and every hit, so the app sums what all readers saw without counting a hit
+// twice (ADR 0148).
 type Meter struct {
-	Players      []MeterPlayer `json:"players"`
-	EventsHashes []string      `json:"events_hashes"`
+	Players []MeterPlayer `json:"players"`
+	Hits    *MeterHits    `json:"hits,omitempty"`
+}
+
+// MeterHits are the hits in columns, sorted by server time: At is the server
+// time in ms as the difference from the hit before (the first is absolute),
+// Causer and Target index Names (-1: no name), Delta < 0 is damage, > 0 healing.
+type MeterHits struct {
+	Names  []MeterName   `json:"names"`
+	At     []int64       `json:"at"`
+	Causer []int         `json:"causer"`
+	Target []int         `json:"target"`
+	Spell  []int64       `json:"spell"`
+	Delta  []json.Number `json:"delta"`
+}
+
+// MeterName is one player the hits name.
+type MeterName struct {
+	Name         string `json:"name"`
+	GuildName    string `json:"guild_name,omitempty"`
+	WeaponItemID string `json:"weapon_item_id,omitempty"`
 }
 
 // MeterPlayer is the total of one player seen by this reader.

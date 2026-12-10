@@ -1,6 +1,8 @@
 package meter
 
 import (
+	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -47,15 +49,53 @@ func TestCombatSample(t *testing.T) {
 	if got["Jogador153"].GuildName != "Guilda118" {
 		t.Errorf("guild = %q", got["Jogador153"].GuildName)
 	}
-	if len(m.EventsHashes) == 0 {
-		t.Fatal("no event hashes")
+	checkHitsMatchTotals(t, m)
+}
+
+// hitCount is how many hits the batch carries.
+func hitCount(m *api.Meter) int {
+	if m.Hits == nil {
+		return 0
 	}
-	seen := map[string]bool{}
-	for _, h := range m.EventsHashes {
-		if seen[h] {
-			t.Fatalf("hash %s sent twice", h)
+	return len(m.Hits.At)
+}
+
+// checkHitsMatchTotals rebuilds the totals from the hits (the rule the app
+// uses, ADR 0148 §2) and compares them with the players sent.
+func checkHitsMatchTotals(t *testing.T, m *api.Meter) {
+	t.Helper()
+	h := m.Hits
+	if h == nil {
+		t.Fatal("no hits")
+	}
+	n := len(h.At)
+	if len(h.Causer) != n || len(h.Target) != n || len(h.Spell) != n || len(h.Delta) != n {
+		t.Fatalf("columns with different lengths: %d %d %d %d %d", n, len(h.Causer), len(h.Target), len(h.Spell), len(h.Delta))
+	}
+	type sums struct{ damage, healing, taken float64 }
+	got := make([]sums, len(h.Names))
+	for i := range n {
+		d, err := h.Delta[i].Float64()
+		if err != nil {
+			t.Fatalf("delta %q: %v", h.Delta[i], err)
 		}
-		seen[h] = true
+		c, tg := h.Causer[i], h.Target[i]
+		if c >= 0 && d < 0 && c != tg {
+			got[c].damage -= d
+		}
+		if c >= 0 && d > 0 {
+			got[c].healing += d
+		}
+		if tg >= 0 && d < 0 {
+			got[tg].taken -= d
+		}
+	}
+	for i, name := range h.Names {
+		p := byName(m)[name.Name]
+		if int64(math.Round(got[i].damage)) != p.Damage || int64(math.Round(got[i].healing)) != p.Healing ||
+			int64(math.Round(got[i].taken)) != p.DamageTaken {
+			t.Errorf("%s: hits give %+v, totals %+v", name.Name, got[i], p)
+		}
 	}
 }
 
@@ -94,9 +134,10 @@ func TestDamageHealingAndRepeat(t *testing.T) {
 	if p := got["Outro"]; p.Damage != 40 || p.Healing != 0 || p.DamageTaken != 200 {
 		t.Errorf("Outro = %+v", p)
 	}
-	if len(m.EventsHashes) != 7 {
-		t.Errorf("hashes = %d, want 7", len(m.EventsHashes))
+	if hitCount(m) != 7 {
+		t.Errorf("hits = %d, want 7", hitCount(m))
 	}
+	checkHitsMatchTotals(t, m)
 }
 
 func TestHealthUpdatesList(t *testing.T) {
@@ -113,12 +154,33 @@ func TestHealthUpdatesList(t *testing.T) {
 }
 
 // Another reader in the same map sees other objectIds for the same players
-// but must send the same hashes.
-func TestHashSameAcrossReaders(t *testing.T) {
+// but must send the same hit (same names, time, spell and value), so the app
+// counts it once (ADR 0148 §2).
+func TestHitSameAcrossReaders(t *testing.T) {
+	key := func(m *api.Meter) string {
+		h := m.Hits
+		if h == nil || len(h.At) != 1 {
+			t.Fatalf("hits = %+v, want 1", h)
+		}
+		return fmt.Sprintf("%s|%s|%d|%d|%s", h.Names[h.Target[0]].Name, h.Names[h.Causer[0]].Name, h.At[0], h.Spell[0], h.Delta[0])
+	}
 	a := run([]protocol.Message{join(1, "Eu", "G"), character(2, "Outro", "H"), hit(2, 1, -100, 1000)})
 	b := run([]protocol.Message{join(7, "Outro", "H"), character(8, "Eu", "G"), hit(7, 8, -100, 1000)})
-	if len(a.EventsHashes) != 1 || len(b.EventsHashes) != 1 || a.EventsHashes[0] != b.EventsHashes[0] {
-		t.Fatalf("hashes differ: %v vs %v", a.EventsHashes, b.EventsHashes)
+	if ka, kb := key(a), key(b); ka != kb {
+		t.Fatalf("hits differ: %s vs %s", ka, kb)
+	}
+}
+
+// The live heartbeat (preview) carries only the totals.
+func TestPreviewWithoutHits(t *testing.T) {
+	r := New()
+	for _, m := range []protocol.Message{join(1, "Eu", "G"), character(2, "Outro", "H"), hit(2, 1, -100, 1000)} {
+		r.Handle(m)
+	}
+	b := &api.Batch{Preview: true}
+	r.Contribute(b)
+	if b.Meter.Hits != nil || len(b.Meter.Players) != 2 {
+		t.Errorf("preview meter = %+v", b.Meter)
 	}
 }
 
@@ -212,9 +274,10 @@ func TestNamedLaterInTheSameMap(t *testing.T) {
 	if p := got["Eu"]; p.DamageTaken != 50 {
 		t.Errorf("Eu = %+v, want taken 50", p)
 	}
-	if len(m.EventsHashes) != 4 {
-		t.Errorf("hashes = %d, want 4", len(m.EventsHashes))
+	if hitCount(m) != 4 {
+		t.Errorf("hits = %d, want 4", hitCount(m))
 	}
+	checkHitsMatchTotals(t, m)
 	if len(m.Players) != 2 {
 		t.Errorf("players = %+v, want 2", m.Players)
 	}
@@ -234,7 +297,7 @@ func TestOwnPlayerBeforeFirstJoin(t *testing.T) {
 	if p := got["Eu"]; p.Damage != 25 || p.Healing != 15 {
 		t.Errorf("Eu = %+v, want damage 25, healing 15", p)
 	}
-	if len(m.Players) != 1 || len(m.EventsHashes) != 2 {
-		t.Errorf("players = %+v, hashes = %d; want 1 player, 2 hashes", m.Players, len(m.EventsHashes))
+	if len(m.Players) != 1 || hitCount(m) != 2 {
+		t.Errorf("players = %+v, hits = %d; want 1 player, 2 hits", m.Players, hitCount(m))
 	}
 }

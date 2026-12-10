@@ -1,0 +1,128 @@
+package session
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/Capellaf/gmkeep-client/internal/api"
+	"github.com/Capellaf/gmkeep-client/internal/protocol"
+	"github.com/Capellaf/gmkeep-client/internal/store"
+)
+
+// reprocessAPI answers Reprocess with err (nil: taken) and counts the calls.
+type reprocessAPI struct {
+	liveAPI
+	err   error
+	calls []string
+}
+
+func (a *reprocessAPI) Reprocess(_ context.Context, id string, m *api.Meter) (*api.ReprocessResponse, error) {
+	a.calls = append(a.calls, id)
+	if a.err != nil {
+		return nil, a.err
+	}
+	return &api.ReprocessResponse{SessionID: id, Players: len(m.Players)}, nil
+}
+
+// sentSession is a ZvZ session sent by a client of version v, with its raw capture.
+func sentSession(t *testing.T, r *Runner, id, v string, modes []string) {
+	t.Helper()
+	now := time.Now()
+	if _, err := r.Sessions.Create(&store.Meta{ID: id, Modes: modes, StartedAt: now.Add(-time.Hour), StoppedAt: now, SentAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := protocol.CreateRaw(r.Sessions.RawPath(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(now, "a", eventPacket(1))
+	w.Close()
+	b := api.NewBatch(id, v, modes, now.Add(-time.Hour), now)
+	if err := b.Seal(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sessions.SaveBatch(b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reprocessRunner(t *testing.T, a *reprocessAPI) *Runner {
+	return &Runner{
+		Sessions: store.NewSessions(t.TempDir()),
+		API:      a,
+		Version:  "0.7.2",
+		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+}
+
+func TestReprocessOldSendsOnceAndMarks(t *testing.T) {
+	a := &reprocessAPI{}
+	r := reprocessRunner(t, a)
+	sentSession(t, r, "old", "0.7.0", []string{api.ModeZvZ})
+	sentSession(t, r, "new", "0.7.1", []string{api.ModeZvZ})
+	sentSession(t, r, "chests", "0.6.0", []string{api.ModeChests})
+
+	if err := r.ReprocessOld(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.calls) != 1 || a.calls[0] != "old" {
+		t.Fatalf("calls = %v, want [old]", a.calls)
+	}
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.7.2" {
+		t.Fatalf("old not marked: %+v", m)
+	}
+	if err := r.ReprocessOld(context.Background()); err != nil || len(a.calls) != 1 {
+		t.Fatalf("sent again: calls = %v, err = %v", a.calls, err)
+	}
+}
+
+// An app without the route (404 with no code) or a network error: tried again on the next start.
+func TestReprocessOldKeepsWhenTheAppCannotTakeIt(t *testing.T) {
+	a := &reprocessAPI{err: &api.Error{Status: 404}}
+	r := reprocessRunner(t, a)
+	sentSession(t, r, "old", "0.7.0", []string{api.ModeZvZ})
+	if err := r.ReprocessOld(context.Background()); err == nil {
+		t.Fatal("want the error back")
+	}
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "" {
+		t.Fatalf("marked after a 404 without code: %+v", m)
+	}
+	a.err = &api.Error{Status: 403, Code: "session_other_device"}
+	if err := r.ReprocessOld(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.7.2" {
+		t.Fatalf("refused for good but not marked: %+v", m)
+	}
+}
+
+// A loot-only reading has no meter; a dev build never resends.
+func TestReprocessOldSkips(t *testing.T) {
+	a := &reprocessAPI{}
+	r := reprocessRunner(t, a)
+	sentSession(t, r, "loot", "0.7.0", []string{api.ModeZvZ})
+	m, _ := r.Sessions.Load("loot")
+	m.Only = []string{api.PartLoot}
+	r.Sessions.Save(m)
+	r.ReprocessOld(context.Background())
+	r.Version = "dev"
+	sentSession(t, r, "old", "0.7.0", []string{api.ModeZvZ})
+	r.ReprocessOld(context.Background())
+	if len(a.calls) != 0 {
+		t.Fatalf("calls = %v, want none", a.calls)
+	}
+}
+
+func TestOlderThan(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"0.7.0", "0.7.1", true}, {"0.7.1", "0.7.1", false}, {"v0.10.0", "0.7.1", false}, {"0.7.1-rc1", "0.7.1", false}, {"", "0.7.1", true}} {
+		if got := olderThan(c.a, c.b); got != c.want {
+			t.Errorf("olderThan(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}
