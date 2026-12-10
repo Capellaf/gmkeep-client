@@ -330,6 +330,7 @@ func (winUI) AskPairCode(prompt, helpURL string) (string, bool) {
 
 type winTray struct {
 	hwnd      uintptr
+	label     string // the one menu item; "" is "Parar leitura"
 	mu        sync.Mutex
 	tip       string
 	stopped   bool
@@ -338,9 +339,19 @@ type winTray struct {
 	done      chan struct{}
 }
 
-// StartTray shows the tray icon on its own UI thread.
+// StartTray shows the tray icon of a reading on its own UI thread.
 func (winUI) StartTray(tip string, onStop func()) (Tray, error) {
-	t := &winTray{tip: tip, done: make(chan struct{})}
+	return startTray(tip, "", onStop)
+}
+
+// StartIdleTray shows the tray icon of the start with Windows, whose menu
+// only has "Sair".
+func (winUI) StartIdleTray(tip string, onExit func()) (Tray, error) {
+	return startTray(tip, i18n.T("trayExit"), onExit)
+}
+
+func startTray(tip, label string, onStop func()) (Tray, error) {
+	t := &winTray{tip: tip, label: label, done: make(chan struct{})}
 	ready := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -442,6 +453,9 @@ func (t *winTray) showMenu() bool {
 	stopped := t.stopped
 	t.mu.Unlock()
 	label := i18n.T("stopReading")
+	if t.label != "" {
+		label = t.label
+	}
 	flags := uintptr(mfString)
 	if stopped {
 		label, flags = i18n.T("sendingReading"), mfString|mfGrayed

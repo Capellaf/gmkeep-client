@@ -42,10 +42,11 @@ func TestInstallCopiesExeAndRegistersLink(t *testing.T) {
 		t.Fatalf("copied = %q", b)
 	}
 	want := fakeRegistry{
-		`Software\Classes\gmkeep|`:                    "URL:GMKeep",
-		`Software\Classes\gmkeep|URL Protocol`:        "",
-		`Software\Classes\gmkeep\DefaultIcon|`:        `"` + target + `",0`,
-		`Software\Classes\gmkeep\shell\open\command|`: `"` + target + `" "%1"`,
+		`Software\Classes\gmkeep|`:                             "URL:GMKeep",
+		`Software\Classes\gmkeep|URL Protocol`:                 "",
+		`Software\Classes\gmkeep\DefaultIcon|`:                 `"` + target + `",0`,
+		`Software\Classes\gmkeep\shell\open\command|`:          `"` + target + `" "%1"`,
+		`Software\Microsoft\Windows\CurrentVersion\Run|GMKeep`: `"` + target + `" gmkeep://tray`,
 	}
 	if !reflect.DeepEqual(reg, want) {
 		t.Fatalf("registry = %v", reg)
@@ -205,5 +206,33 @@ func TestParsePairLink(t *testing.T) {
 		if l, err := ParseLink(raw); err == nil {
 			t.Errorf("%q accepted: %+v", raw, l)
 		}
+	}
+}
+
+func TestCleanLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	up := filepath.Join(dir, UpdateDir)
+	os.MkdirAll(up, 0o700)
+	running := filepath.Join(up, "gmkeep-client-v0.7.0.exe")
+	stale := filepath.Join(up, "gmkeep-client-v0.6.9.exe")
+	old := filepath.Join(dir, ExeName) + ".old"
+	for _, p := range []string{running, stale, old} {
+		os.WriteFile(p, []byte("MZ"), 0o755)
+	}
+	CleanLeftovers(dir, running)
+	if _, err := os.Stat(running); err != nil {
+		t.Fatal("removed the running exe")
+	}
+	for _, p := range []string{stale, old} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind", p)
+		}
+	}
+}
+
+func TestParseTrayLink(t *testing.T) {
+	l, err := ParseLink("gmkeep://tray")
+	if err != nil || l.Action != "tray" {
+		t.Fatalf("link = %+v, err = %v", l, err)
 	}
 }

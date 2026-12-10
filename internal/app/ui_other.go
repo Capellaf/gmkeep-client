@@ -13,6 +13,8 @@ import (
 // acquireInstance is a variable outside Windows so tests can play a reading already running.
 var acquireInstance = func() (release func(), ok bool) { return func() {}, true }
 
+func acquireTray() (release func(), ok bool) { return func() {}, true }
+
 func listenCheck() (check <-chan struct{}, stop func()) { return nil, func() {} }
 
 var signalCheck = func() {}
@@ -42,6 +44,10 @@ func (consoleUI) StartTray(tip string, onStop func()) (Tray, error) {
 		onStop()
 	}()
 	return consoleTray{}, nil
+}
+
+func (u consoleUI) StartIdleTray(tip string, onExit func()) (Tray, error) {
+	return u.StartTray(tip, onExit)
 }
 
 type consoleTray struct{}

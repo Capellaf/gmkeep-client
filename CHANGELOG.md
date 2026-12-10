@@ -3,6 +3,13 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.7.0
+
+- O cliente abre com o Windows e fica no ícone da bandeja, sem pedir administrador nem código. "Sair" no ícone fecha
+  até o próximo logon; para não abrir mais, desligue "GMKeep" em Configurações › Aplicativos › Inicialização.
+- Atualização automática: o cliente procura a versão nova depois do logon e a cada 6 horas, baixa, confere e se
+  instala sozinho, e o PC continua conectado. Abrir o cliente pelo arquivo também atualiza.
+
 ## 0.6.0
 
 - Vigia da guild: em "Vigiar a guild" (Cliente GMKeep), o cliente fica na bandeja desde o logon do Windows lendo só a

@@ -22,6 +22,18 @@ type Registry interface {
 // protocolKey is where the gmkeep:// handler lives (per user, no admin needed).
 const protocolKey = `Software\Classes\` + Scheme
 
+// runKey starts the installed client at logon, in the tray (v0.23.6). Per
+// user, no admin; Windows lists it in Settings › Apps › Startup, where the
+// user turns it off.
+const (
+	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
+	runValue = "GMKeep"
+)
+
+// UpdateDir is where the self-update saves the downloaded .exe, inside the
+// client's own folder.
+const UpdateDir = "update"
+
 // DataDir returns %LOCALAPPDATA%\GMKeep.
 func DataDir() (string, error) {
 	base := os.Getenv("LOCALAPPDATA")
@@ -59,7 +71,7 @@ func Install(exe, dir, version string, reg Registry) (Installed, error) {
 	target := filepath.Join(dir, ExeName)
 	res := Installed{Path: target}
 	if samePath(exe, target) {
-		return res, RegisterProtocol(reg, target)
+		return res, register(reg, target)
 	}
 	installed := readVersion(dir)
 	if update.Newer(installed, version) {
@@ -81,7 +93,26 @@ func Install(exe, dir, version string, reg Registry) (Installed, error) {
 	if res.Updated {
 		res.Previous = installed
 	}
-	return res, RegisterProtocol(reg, target)
+	return res, register(reg, target)
+}
+
+// register points gmkeep:// links and the start with Windows at exe.
+func register(reg Registry, exe string) error {
+	return errors.Join(RegisterProtocol(reg, exe), reg.SetString(runKey, runValue, `"`+exe+`" `+Scheme+`://tray`))
+}
+
+// CleanLeftovers removes what an update left in dir: the copy set aside while
+// it was running and the downloads already installed. Never the running exe,
+// and nothing outside dir (ADR 0120).
+func CleanLeftovers(dir, running string) {
+	os.Remove(filepath.Join(dir, ExeName) + ".old")
+	entries, _ := os.ReadDir(filepath.Join(dir, UpdateDir))
+	for _, e := range entries {
+		path := filepath.Join(dir, UpdateDir, e.Name())
+		if !samePath(path, running) {
+			os.Remove(path)
+		}
+	}
 }
 
 func readVersion(dir string) string {
@@ -134,8 +165,20 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	if err := os.Rename(tmp, dst); err != nil {
-		os.Remove(tmp)
-		return err
+		// Windows does not replace a running exe (the tray of the start with
+		// Windows, a reading), but it renames it: set it aside, the next start
+		// removes it (CleanLeftovers).
+		old := dst + ".old"
+		os.Remove(old)
+		if rerr := os.Rename(dst, old); rerr != nil {
+			os.Remove(tmp)
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			os.Rename(old, dst)
+			os.Remove(tmp)
+			return err
+		}
 	}
 	return nil
 }

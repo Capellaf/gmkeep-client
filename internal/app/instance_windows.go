@@ -7,13 +7,19 @@ import (
 )
 
 const (
+	trayMutex     = `Local\GMKeepClientTray`
 	instanceMutex = `Local\GMKeepClientReading`
 	checkEvent    = `Local\GMKeepClientCheck`
 )
 
+// acquireTray takes a per-user named mutex so only one tray of the start with Windows runs.
+func acquireTray() (release func(), ok bool) { return acquireMutex(trayMutex) }
+
 // acquireInstance takes a per-user named mutex so only one reading runs at a time.
-func acquireInstance() (release func(), ok bool) {
-	name, _ := windows.UTF16PtrFromString(instanceMutex)
+func acquireInstance() (release func(), ok bool) { return acquireMutex(instanceMutex) }
+
+func acquireMutex(mutex string) (release func(), ok bool) {
+	name, _ := windows.UTF16PtrFromString(mutex)
 	h, err := windows.CreateMutex(nil, true, name)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_ALREADY_EXISTS) && h != 0 {

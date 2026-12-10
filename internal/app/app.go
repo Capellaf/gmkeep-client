@@ -30,6 +30,8 @@ type UI interface {
 	Error(msg string)
 	// StartTray shows the tray icon; onStop runs when the user picks "Parar leitura".
 	StartTray(tip string, onStop func()) (Tray, error)
+	// StartIdleTray shows the tray icon of the start with Windows; onExit runs on "Sair".
+	StartIdleTray(tip string, onExit func()) (Tray, error)
 }
 
 // Tray is the tray icon of a running reading.
@@ -108,6 +110,7 @@ func (a *App) run(ctx context.Context) error {
 		a.log.Warn("install", "err", err)
 	} else {
 		a.log.Info("installed", "path", inst.Path, "updated", inst.Updated, "older_than", inst.Older)
+		CleanLeftovers(a.dir, exe)
 	}
 
 	var link *Link
@@ -123,6 +126,11 @@ func (a *App) run(ctx context.Context) error {
 		// An old download opened by hand: the newer installed copy stays (ADR 0119).
 		a.opts.UI.Info(olderText(a.opts.Version, inst.Older))
 		return nil
+	}
+
+	if link != nil && link.Action == "tray" {
+		// The start with Windows: no pairing prompt and no admin at logon.
+		return a.tray(ctx, inst)
 	}
 
 	if link != nil && link.Action == "pair" {
@@ -155,6 +163,13 @@ func (a *App) run(ctx context.Context) error {
 		}
 		if inst.Updated {
 			msg = updatedText(a.opts.Version, inst) + "\n\n" + msg
+		}
+		// Opened by hand with a newer release out: the new version installs
+		// itself and shows this window instead (v0.23.6).
+		if started, err := a.selfUpdate(ctx, ""); err != nil {
+			a.log.Warn("self-update", "err", err)
+		} else if started {
+			return nil
 		}
 		if n := a.checkUpdate(ctx, client); n != nil {
 			msg += "\n\n" + n.Text()

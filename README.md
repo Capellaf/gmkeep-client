@@ -23,8 +23,15 @@ envia ao GMKeep os dados que a sua guild usa: baús, desempenho na ZvZ (dano e c
 4. Pronto: você não precisa abrir o cliente de novo. Para ler, clique no GMKeep em "Ler baús agora", "Iniciar logger"
    ou no Logger, e o cliente abre sozinho.
 
-**Versão nova:** baixe e abra o arquivo uma vez. Ele substitui a versão instalada e o PC continua conectado; depois,
-o arquivo baixado pode ser apagado. Abrir um arquivo mais antigo que a versão instalada não a substitui.
+**Início com o Windows:** a partir da 0.7.0, o cliente abre com o Windows e fica no ícone da bandeja, sem pedir
+administrador. "Sair" no ícone fecha até o próximo logon; para não abrir mais, desligue "GMKeep" em Configurações ›
+Aplicativos › Inicialização.
+
+**Versão nova:** a partir da 0.7.0, o cliente se atualiza sozinho. Ele procura a versão nova um minuto depois do logon e
+a cada 6 horas, baixa o `.exe` da última versão para a própria pasta, confere o SHA-256 com o `checksums.txt` dela e se
+instala, mantendo o PC conectado. Também dá para
+baixar e abrir o arquivo uma vez: ele substitui a versão instalada. Abrir um arquivo mais antigo que a versão
+instalada não a substitui.
 
 Cada leitura pede permissão de administrador, porque a captura usa o socket nativo do Windows. Não precisa instalar
 Npcap nem outro programa.
