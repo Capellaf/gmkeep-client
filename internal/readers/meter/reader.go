@@ -25,7 +25,9 @@ const (
 	evHealthUpdates = 7
 	evCastHit       = 21
 	evCastHits      = 22
+	evLeave         = 1
 	evNewCharacter  = 29
+	evEquipment     = 90 // evCharacterEquipmentChanged
 	evUpdateMoney   = 81
 	evUpdateFame    = 82
 	evNewMob        = 123
@@ -45,6 +47,7 @@ const joinGrace = 3 * time.Second
 type totals struct {
 	name, guild, alliance        string
 	damage, healing, damageTaken float64
+	healingEff                   float64
 	// alias is the named totals pending ones moved to once the objectId got a
 	// name: the hits recorded before that go with that name.
 	alias *totals
@@ -59,11 +62,21 @@ func (t *totals) final() *totals {
 }
 
 // hitRec is one counted health change, sent golpe por golpe (ADR 0148 §1).
-// causer and target are nil when that side is absent or a mob.
+// causer and target are nil when that side is absent or a mob. eff is the
+// part of a heal that raised the target's health (the rest is overheal, ADR
+// 0158 §2.1); for damage, and when the health before is unknown, it is delta.
 type hitRec struct {
 	at, spell      int64
-	delta          float64
+	delta, eff     float64
 	causer, target *totals
+}
+
+// span is a stretch of time a player was in this reader's range, in PC time
+// (ADR 0158 §2.1): from evNewCharacter (or the opJoin of the own player) to
+// evLeave or the next map.
+type span struct {
+	name     string
+	from, to int64 // estimated server time, ms
 }
 
 // Reader is the meter reader.
@@ -101,6 +114,15 @@ type Reader struct {
 	hits   []hitRec
 	totals map[string]*totals
 
+	// health is the last known health of each objectId of the current map
+	// (evHealthUpdate [3]), to tell the effective part of a heal.
+	health map[int64]float64
+	// inRange holds, per objectId of the current map, the PC time it came into
+	// range; spans are the closed stretches.
+	inRange map[int64]time.Time
+	spans   []span
+	last    time.Time
+
 	// effects are the spell effects one player put on another (evCastHit,
 	// evCastHits), for control and debuffs (ADR 0154 §1).
 	effects []effectRec
@@ -129,6 +151,8 @@ func New() *Reader {
 		weapons: map[string]string{},
 		seen:    map[string]struct{}{},
 		totals:  map[string]*totals{},
+		health:  map[int64]float64{},
+		inRange: map[int64]time.Time{},
 	}
 }
 
@@ -141,6 +165,9 @@ func (*Reader) Part() string { return api.PartMeter }
 // Handle receives one decoded message.
 func (r *Reader) Handle(m protocol.Message) {
 	p := m.Params
+	if m.Time.After(r.last) {
+		r.last = m.Time
+	}
 	switch {
 	case m.Kind == protocol.Response && m.Code == opJoin:
 		var mine *totals
@@ -153,13 +180,22 @@ func (r *Reader) Handle(m protocol.Message) {
 				kept[id] = pl
 			}
 		}
+		// Who was in range in the old map leaves it; those named just before
+		// the opJoin are already in the new one.
+		for id := range r.inRange {
+			if _, stays := kept[id]; !stays {
+				r.leave(id, m.Time)
+			}
+		}
 		r.players = kept
 		r.pending = map[int64]*totals{}
 		r.mobs = map[int64]bool{}
+		r.health = map[int64]float64{}
 		r.selfKnown = false
 		if id, ok := intParam(p, 0); ok {
 			r.self, r.selfKnown = id, true
 			r.name(id, strParam(p, 2), strParam(p, 58), strParam(p, 79), m.Time)
+			r.enter(id, m.Time)
 			if me, named := r.players[id]; named && mine != nil {
 				r.addPending(r.player(me), mine)
 			}
@@ -176,8 +212,21 @@ func (r *Reader) Handle(m protocol.Message) {
 	case m.Code == evNewCharacter:
 		if id, ok := intParam(p, 0); ok {
 			r.name(id, strParam(p, 1), strParam(p, 8), strParam(p, 51), m.Time)
+			r.enter(id, m.Time)
 		}
 		r.weapon(strParam(p, 1), listParam(p, 40))
+	case m.Code == evLeave:
+		if id, ok := intParam(p, 0); ok && !(r.selfKnown && id == r.self) {
+			r.leave(id, m.Time)
+		}
+	case m.Code == evEquipment:
+		// [0] objectId, [2] equipment (mainhand first): the only weapon the
+		// reader gets of the own player (ADR 0158 §2.1).
+		if id, ok := intParam(p, 0); ok {
+			if pl, named := r.players[id]; named {
+				r.weapon(pl.name, listParam(p, 2))
+			}
+		}
 	case m.Code == evHealthUpdate:
 		target, ok := intParam(p, 0)
 		if !ok {
@@ -186,9 +235,11 @@ func (r *Reader) Handle(m protocol.Message) {
 		at, _ := intParam(p, 1)
 		r.tick(at, m.Time)
 		delta, _ := floatParam(p, 2)
+		health, hasHealth := floatParam(p, 3)
+		eff := r.effective(target, delta, health, hasHealth)
 		causer, hasCauser := intParam(p, 6)
 		spell, _ := intParam(p, 7)
-		r.change(target, at, delta, causer, hasCauser, spell)
+		r.change(target, at, delta, eff, causer, hasCauser, spell)
 	case m.Code == evHealthUpdates:
 		// Several changes on the same target; [1], [2], [6] and [7] are parallel lists.
 		target, ok := intParam(p, 0)
@@ -199,8 +250,10 @@ func (r *Reader) Handle(m protocol.Message) {
 		if len(at) > 0 {
 			r.tick(int64(at[len(at)-1]), m.Time)
 		}
+		// [3] comes as zeros here: the health after each change is unknown.
 		for i, d := range deltas {
-			r.change(target, int64(at.at(i)), d, int64(causers.at(i)), i < len(causers), int64(spells.at(i)))
+			eff := r.effective(target, d, 0, false)
+			r.change(target, int64(at.at(i)), d, eff, int64(causers.at(i)), i < len(causers), int64(spells.at(i)))
 		}
 	case m.Code == evCastHit:
 		// [0] target, [1] caster, [2] spell index (docs/eventos-meter.md).
@@ -225,6 +278,50 @@ func (r *Reader) Handle(m protocol.Message) {
 	}
 }
 
+// effective returns the part of a heal that raised the target's health (the
+// rest is overheal), from the health before and after it (evHealthUpdate [3]),
+// and keeps the health for the next change. Damage, and a heal whose health
+// before or after is unknown, count whole.
+func (r *Reader) effective(target int64, delta, health float64, hasHealth bool) float64 {
+	before, known := r.health[target]
+	if hasHealth && health > 0 {
+		r.health[target] = health
+	} else {
+		delete(r.health, target)
+		known = false
+	}
+	if delta <= 0 || !known {
+		return delta
+	}
+	return math.Max(0, math.Min(delta, health-before))
+}
+
+// enter notes that objectId id came into range at local (presence, ADR 0158 §2.1).
+func (r *Reader) enter(id int64, local time.Time) {
+	if _, in := r.inRange[id]; !in {
+		r.inRange[id] = local
+	}
+}
+
+// leave closes the stretch of objectId id in range, on the server clock. A
+// stretch before the first server time of the session is dropped.
+func (r *Reader) leave(id int64, local time.Time) {
+	from, in := r.inRange[id]
+	if !in {
+		return
+	}
+	delete(r.inRange, id)
+	pl, named := r.players[id]
+	if !named || !r.clockOK {
+		return
+	}
+	r.spans = append(r.spans, span{name: pl.name, from: r.server(from), to: r.server(local)})
+}
+
+func (r *Reader) server(local time.Time) int64 {
+	return r.clockServer + local.Sub(r.clockLocal).Milliseconds()
+}
+
 // tick keeps the server time of the latest health change and when it came.
 func (r *Reader) tick(server int64, local time.Time) {
 	if server <= 0 {
@@ -240,7 +337,7 @@ func (r *Reader) effect(local time.Time, target, caster, spell int64) {
 	if caster == target || r.mobs[caster] || r.mobs[target] || !r.clockOK {
 		return
 	}
-	at := r.clockServer + local.Sub(r.clockLocal).Milliseconds()
+	at := r.server(local)
 	r.effects = append(r.effects, effectRec{
 		at:     at,
 		spell:  spell,
@@ -277,13 +374,14 @@ func (r *Reader) addPending(t, o *totals) {
 	t.damage += o.damage
 	t.healing += o.healing
 	t.damageTaken += o.damageTaken
+	t.healingEff += o.healingEff
 	o.alias = t
 }
 
 // change applies one health change: delta < 0 is damage, > 0 is healing.
 // at is the server time in ms, the same for every reader in the map, so it
 // tells a retransmission (same at) from a new hit with the same value.
-func (r *Reader) change(target, at int64, delta float64, causer int64, hasCauser bool, spell int64) {
+func (r *Reader) change(target, at int64, delta, eff float64, causer int64, hasCauser bool, spell int64) {
 	if delta == 0 {
 		return
 	}
@@ -308,7 +406,7 @@ func (r *Reader) change(target, at int64, delta float64, causer int64, hasCauser
 	}
 	r.seen[key] = struct{}{}
 
-	h := hitRec{at: at, spell: spell, delta: delta}
+	h := hitRec{at: at, spell: spell, delta: delta, eff: eff}
 	if causerOK {
 		h.causer = r.of(causer, cp)
 	}
@@ -320,6 +418,7 @@ func (r *Reader) change(target, at int64, delta float64, causer int64, hasCauser
 	}
 	if healed {
 		h.causer.healing += delta
+		h.causer.healingEff += eff
 	}
 	if taken {
 		h.target.damageTaken -= delta
@@ -383,12 +482,14 @@ func (r *Reader) Contribute(b *api.Batch) {
 			Damage:       int64(math.Round(t.damage)),
 			Healing:      int64(math.Round(t.healing)),
 			DamageTaken:  int64(math.Round(t.damageTaken)),
+			HealingEff:   int64(math.Round(t.healingEff)),
 		})
 	}
 	sort.Slice(m.Players, func(i, j int) bool { return m.Players[i].Name < m.Players[j].Name })
 	if !b.Preview {
 		m.Hits = r.hitColumns(m.Players)
 		m.Effects, _ = r.effectColumns(m.Players, 0, -1)
+		m.Presence = r.presenceColumns(m.Players)
 	} else if b.EffectsFrom >= 0 {
 		m.Effects, b.EffectsUpTo = r.effectColumns(m.Players, b.EffectsFrom, liveMaxEffects)
 	}
@@ -427,6 +528,61 @@ func (r *Reader) hitColumns(players []api.MeterPlayer) *api.MeterHits {
 		out.Target = append(out.Target, t)
 		out.Spell = append(out.Spell, h.spell)
 		out.Delta = append(out.Delta, json.Number(strconv.FormatFloat(h.delta, 'g', -1, 32)))
+		out.Eff = append(out.Eff, json.Number(strconv.FormatFloat(h.eff, 'g', -1, 32)))
+	}
+	return out
+}
+
+// presenceGap: two stretches of the same player this close are one (the
+// app counts the time in range in 10 s blocks).
+const presenceGap = 10_000
+
+// presenceColumns lays out the stretches each named player spent in range
+// (ADR 0158 §2.1), the open ones closed at the last message: Who indexes the
+// players, From is the server time in ms as the difference from the one
+// before, Len the length in ms. Nil when there are none, so an old app sees
+// nothing new.
+func (r *Reader) presenceColumns(players []api.MeterPlayer) *api.MeterPresence {
+	index := map[string]int{}
+	for i, p := range players {
+		index[p.Name] = i
+	}
+	all := slices.Clone(r.spans)
+	if r.clockOK {
+		for id, from := range r.inRange {
+			if pl, named := r.players[id]; named {
+				all = append(all, span{name: pl.name, from: r.server(from), to: r.server(r.last)})
+			}
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].name != all[j].name {
+			return all[i].name < all[j].name
+		}
+		return all[i].from < all[j].from
+	})
+	var merged []span
+	for _, s := range all {
+		if _, ok := index[s.name]; !ok || s.to < s.from {
+			continue
+		}
+		if n := len(merged); n > 0 && merged[n-1].name == s.name && s.from <= merged[n-1].to+presenceGap {
+			merged[n-1].to = max(merged[n-1].to, s.to)
+			continue
+		}
+		merged = append(merged, s)
+	}
+	if len(merged) == 0 {
+		return nil
+	}
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].from < merged[j].from })
+	out := &api.MeterPresence{Who: []int{}, From: []int64{}, Len: []int64{}}
+	prev := int64(0)
+	for _, s := range merged {
+		out.Who = append(out.Who, index[s.name])
+		out.From = append(out.From, s.from-prev)
+		prev = s.from
+		out.Len = append(out.Len, s.to-s.from)
 	}
 	return out
 }

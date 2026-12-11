@@ -3,6 +3,15 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.10.0
+
+- Meter: o cliente manda quanto tempo cada jogador ficou na tela, para o "Meter viu" medir a presença e não só quem
+  bateu. Quem faz a leitura passa a ter 100% quando ficou a luta toda.
+- Meter: a cura passa a separar a cura efetiva (vida que de fato voltou) da cura que passou do máximo.
+- Meter: a arma de quem faz a leitura aparece, inclusive quando troca de arma no meio da luta.
+- Meter: as leituras de ZvZ dos últimos 7 dias são enviadas de novo, sozinhas, para o GMKeep recalcular o impacto com
+  esses dados. Precisa do GMKeep atualizado.
+
 ## 0.9.3
 
 - Meter: as leituras de ZvZ dos últimos 7 dias são enviadas de novo, sozinhas, para o GMKeep recalcular a assistência

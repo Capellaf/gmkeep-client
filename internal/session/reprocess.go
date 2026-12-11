@@ -23,10 +23,12 @@ import (
 // more so the app works out the control and pierce that turned into kills
 // (GMKeep v0.26.0, ADR 0156 §2), which it can only do with the hits; 0.9.3
 // once more so the app works them out again with the server clock lined up
-// and each player's own coverage (GMKeep v0.26.1, ADR 0157). Sessions
+// and each player's own coverage (GMKeep v0.26.1, ADR 0157); 0.10.0 once
+// more with the presence spans, the effective healing and the reader's own
+// weapon (GMKeep v0.27.0, ADR 0158). Sessions
 // sent, or sent again, by an older client get their meter rebuilt from the raw
 // capture and sent again.
-const MeterFixedIn = "0.9.3"
+const MeterFixedIn = "0.10.0"
 
 // ReprocessOld rebuilds the meter of the sent sessions whose meter came from a
 // client older than MeterFixedIn and sends it again, one at a time. A session

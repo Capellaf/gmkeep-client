@@ -33,7 +33,7 @@ func TestCombatSample(t *testing.T) {
 	m := run(loadSample(t, "../../../testdata/meter/combate.jsonl"))
 	got := byName(m)
 	want := map[string]api.MeterPlayer{
-		"Jogador153": {Name: "Jogador153", GuildName: "Guilda118", Damage: 19205, Healing: 435, DamageTaken: 4479},
+		"Jogador153": {Name: "Jogador153", GuildName: "Guilda118", Damage: 19205, Healing: 435, DamageTaken: 4479, HealingEff: 435},
 		"Jogador460": {Name: "Jogador460", Damage: 2487, Healing: 0, DamageTaken: 303},
 	}
 	if len(got) != len(want) {

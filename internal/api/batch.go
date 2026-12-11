@@ -80,6 +80,18 @@ type Meter struct {
 	Hits    *MeterHits    `json:"hits,omitempty"`
 	// Effects are the control and debuff hits between players (0.9.0, ADR 0154).
 	Effects *MeterEffects `json:"effects,omitempty"`
+	// Presence is when each player was in this reader's range (0.10.0, ADR 0158).
+	Presence *MeterPresence `json:"presence,omitempty"`
+}
+
+// MeterPresence are the stretches each player spent in the reader's range,
+// sorted by start: Who indexes Players, From is the estimated server time in
+// ms as the difference from the stretch before (the first is absolute), Len
+// the length in ms.
+type MeterPresence struct {
+	Who  []int   `json:"who"`
+	From []int64 `json:"from"`
+	Len  []int64 `json:"len"`
 }
 
 // MeterEffects are the spell effects one player put on another, in columns
@@ -111,6 +123,9 @@ type MeterHits struct {
 	Target []int         `json:"target"`
 	Spell  []int64       `json:"spell"`
 	Delta  []json.Number `json:"delta"`
+	// Eff is, per hit, the part of a heal that raised the health (the rest is
+	// overheal; 0.10.0, ADR 0158); for damage it is the delta.
+	Eff []json.Number `json:"eff,omitempty"`
 }
 
 // MeterName is one player the hits name.
@@ -130,6 +145,8 @@ type MeterPlayer struct {
 	Damage       int64  `json:"damage"`
 	Healing      int64  `json:"healing"`
 	DamageTaken  int64  `json:"damage_taken"`
+	// HealingEff is the healing without overheal (0.10.0, ADR 0158).
+	HealingEff int64 `json:"healing_effective,omitempty"`
 }
 
 // Loot source kinds (loot_event.source_kind).
