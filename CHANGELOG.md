@@ -3,6 +3,12 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.9.1
+
+- Meter: as leituras de ZvZ dos últimos 7 dias são enviadas de novo, sozinhas, para o GMKeep contar os debuffs que
+  faltavam (vida máxima reduzida, como o do Quebra-Reino, e os que uma habilidade aplica junto). Precisa do GMKeep
+  atualizado.
+
 ## 0.9.0
 
 - Meter: o cliente passa a mandar os efeitos que cada jogador aplica em outro (stun, silence, root, knockback, slow,

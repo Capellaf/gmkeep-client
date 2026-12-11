@@ -18,10 +18,11 @@ import (
 
 // MeterFixedIn is the first version whose meter is complete: it keeps the
 // players already on screen across a map change (0.7.1, ADR 0148 §8) and
-// sends the control and debuffs (0.9.0, ADR 0154 §7). Sessions sent, or sent
-// again, by an older client get their meter rebuilt from the raw capture and
-// sent again.
-const MeterFixedIn = "0.9.0"
+// sends the control and debuffs (0.9.0, ADR 0154 §7); 0.9.1 sends them once
+// more so the app counts them with its new spell table (ADR 0155). Sessions
+// sent, or sent again, by an older client get their meter rebuilt from the raw
+// capture and sent again.
+const MeterFixedIn = "0.9.1"
 
 // ReprocessOld rebuilds the meter of the sent sessions whose meter came from a
 // client older than MeterFixedIn and sends it again, one at a time. A session
