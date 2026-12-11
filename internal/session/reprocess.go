@@ -16,12 +16,14 @@ import (
 	"github.com/Capellaf/gmkeep-client/internal/store"
 )
 
-// MeterFixedIn is the first version whose meter keeps the players already on
-// screen across a map change (0.7.1). Sessions sent by an older client get
-// their meter rebuilt from the raw capture and sent again (ADR 0148 §8).
-const MeterFixedIn = "0.7.1"
+// MeterFixedIn is the first version whose meter is complete: it keeps the
+// players already on screen across a map change (0.7.1, ADR 0148 §8) and
+// sends the control and debuffs (0.9.0, ADR 0154 §7). Sessions sent, or sent
+// again, by an older client get their meter rebuilt from the raw capture and
+// sent again.
+const MeterFixedIn = "0.9.0"
 
-// ReprocessOld rebuilds the meter of the sent sessions whose batch came from a
+// ReprocessOld rebuilds the meter of the sent sessions whose meter came from a
 // client older than MeterFixedIn and sends it again, one at a time. A session
 // is marked once the app took it or refused it for good; a network error or an
 // app without the route leaves it for the next start. It returns all errors joined.
@@ -51,7 +53,7 @@ func (r *Runner) ReprocessOld(ctx context.Context) error {
 }
 
 func (r *Runner) needsReprocess(m *store.Meta) bool {
-	if m.Pending() || m.ReprocessedBy != "" || !slices.Contains(m.Modes, api.ModeZvZ) {
+	if m.Pending() || !slices.Contains(m.Modes, api.ModeZvZ) {
 		return false
 	}
 	if len(m.Only) > 0 && !slices.Contains(m.Only, api.PartMeter) {
@@ -64,7 +66,12 @@ func (r *Runner) needsReprocess(m *store.Meta) bool {
 	if err != nil {
 		return false
 	}
-	return olderThan(b.ClientVersion, MeterFixedIn) && !olderThan(r.Version, MeterFixedIn)
+	// The meter the app has is from the last resend, else from the batch.
+	sentBy := b.ClientVersion
+	if m.ReprocessedBy != "" {
+		sentBy = m.ReprocessedBy
+	}
+	return olderThan(sentBy, MeterFixedIn) && !olderThan(r.Version, MeterFixedIn)
 }
 
 func (r *Runner) reprocess(ctx context.Context, m *store.Meta) error {

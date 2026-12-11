@@ -285,7 +285,11 @@ func (r *Runner) beat(ctx context.Context, id string, count *counter, live *live
 	var delta *api.LiveDelta
 	var counters *api.Counters
 	if count != nil {
-		snap := count.snapshot()
+		from := -1
+		if live.on {
+			from = live.effects
+		}
+		snap := count.snapshot(from)
 		counters = countersOf(snap)
 		if live.on {
 			delta = live.next(snap)
@@ -322,16 +326,18 @@ func (r *Runner) beat(ctx context.Context, id string, count *counter, live *live
 const liveMaxRows = 500
 
 // liveSender keeps what a live reading already sent (ADR 0122 §1): the loots by event hash, the deaths by time and
-// names and the meter by its content. A send counts only once the app answered it.
+// names, the meter by its content and how many effect hits (ADR 0154 §8). A send counts only once the app answered it.
 type liveSender struct {
 	on      bool
 	seq     int
 	loot    map[string]bool
 	deaths  map[string]bool
 	meter   string
+	effects int
 	pending struct {
 		loot, deaths []string
 		meter        string
+		effects      int
 	}
 }
 
@@ -352,7 +358,7 @@ func (l *liveSender) next(b *api.Batch) *api.LiveDelta {
 		l.loot, l.deaths = map[string]bool{}, map[string]bool{}
 	}
 	d := &api.LiveDelta{Loot: []api.LootEvent{}, Deaths: []api.Death{}}
-	l.pending.loot, l.pending.deaths, l.pending.meter = nil, nil, ""
+	l.pending.loot, l.pending.deaths, l.pending.meter, l.pending.effects = nil, nil, "", l.effects
 	for _, e := range b.Loot {
 		if k := lootKey(e); !l.loot[k] && len(d.Loot) < liveMaxRows {
 			d.Loot = append(d.Loot, e)
@@ -366,9 +372,13 @@ func (l *liveSender) next(b *api.Batch) *api.LiveDelta {
 		}
 	}
 	if b.Meter != nil && len(b.Meter.Players) > 0 {
-		if raw, err := json.Marshal(b.Meter.Players); err == nil && string(raw) != l.meter {
-			d.Meter = &api.Meter{Players: b.Meter.Players}
+		if raw, err := json.Marshal(b.Meter.Players); err == nil && (string(raw) != l.meter || b.Meter.Effects != nil) {
+			// New effect hits go with the players they index (the totals again, which never add up).
+			d.Meter = &api.Meter{Players: b.Meter.Players, Effects: b.Meter.Effects}
 			l.pending.meter = string(raw)
+		}
+		if b.Meter.Effects != nil {
+			l.pending.effects = b.EffectsUpTo
 		}
 	}
 	if len(d.Loot) == 0 && len(d.Deaths) == 0 && d.Meter == nil {
@@ -391,7 +401,10 @@ func (l *liveSender) ack() {
 	if l.pending.meter != "" {
 		l.meter = l.pending.meter
 	}
-	l.pending.loot, l.pending.deaths, l.pending.meter = nil, nil, ""
+	if l.pending.effects > l.effects {
+		l.effects = l.pending.effects
+	}
+	l.pending.loot, l.pending.deaths, l.pending.meter, l.pending.effects = nil, nil, "", l.effects
 }
 
 // counter decodes the traffic of a ZvZ reading as it comes and counts what
@@ -431,12 +444,14 @@ func (c *counter) feed(ts time.Time, payload []byte) {
 	c.mu.Unlock()
 }
 
-// snapshot returns what the readers saw so far.
-func (c *counter) snapshot() *api.Batch {
+// snapshot returns what the readers saw so far, with the effect hits from
+// index from on (none when below zero).
+func (c *counter) snapshot(from int) *api.Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	b := api.NewBatch("", "", nil, time.Time{}, time.Time{})
 	b.Preview = true
+	b.EffectsFrom = from
 	for _, rd := range c.readers {
 		rd.Contribute(b)
 	}

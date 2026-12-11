@@ -53,7 +53,7 @@ func reprocessRunner(t *testing.T, a *reprocessAPI) *Runner {
 	return &Runner{
 		Sessions: store.NewSessions(t.TempDir()),
 		API:      a,
-		Version:  "0.7.2",
+		Version:  "0.9.0",
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
@@ -62,7 +62,7 @@ func TestReprocessOldSendsOnceAndMarks(t *testing.T) {
 	a := &reprocessAPI{}
 	r := reprocessRunner(t, a)
 	sentSession(t, r, "old", "0.7.0", []string{api.ModeZvZ})
-	sentSession(t, r, "new", "0.7.1", []string{api.ModeZvZ})
+	sentSession(t, r, "new", "0.9.0", []string{api.ModeZvZ})
 	sentSession(t, r, "chests", "0.6.0", []string{api.ModeChests})
 
 	if err := r.ReprocessOld(context.Background()); err != nil {
@@ -71,11 +71,29 @@ func TestReprocessOldSendsOnceAndMarks(t *testing.T) {
 	if len(a.calls) != 1 || a.calls[0] != "old" {
 		t.Fatalf("calls = %v, want [old]", a.calls)
 	}
-	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.7.2" {
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.9.0" {
 		t.Fatalf("old not marked: %+v", m)
 	}
 	if err := r.ReprocessOld(context.Background()); err != nil || len(a.calls) != 1 {
 		t.Fatalf("sent again: calls = %v, err = %v", a.calls, err)
+	}
+}
+
+// A session already sent again by 0.7.2 or 0.8.0 lacks the control and
+// debuffs: 0.9.0 sends it once more (ADR 0154 §7).
+func TestReprocessAgainForEffects(t *testing.T) {
+	a := &reprocessAPI{}
+	r := reprocessRunner(t, a)
+	sentSession(t, r, "resent", "0.7.0", []string{api.ModeZvZ})
+	sentSession(t, r, "v080", "0.8.0", []string{api.ModeZvZ})
+	m, _ := r.Sessions.Load("resent")
+	m.ReprocessedBy = "0.7.2"
+	r.Sessions.Save(m)
+	if err := r.ReprocessOld(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.calls) != 2 {
+		t.Fatalf("calls = %v, want both", a.calls)
 	}
 }
 
@@ -94,7 +112,7 @@ func TestReprocessOldKeepsWhenTheAppCannotTakeIt(t *testing.T) {
 	if err := r.ReprocessOld(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.7.2" {
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.9.0" {
 		t.Fatalf("refused for good but not marked: %+v", m)
 	}
 }

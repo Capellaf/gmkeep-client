@@ -59,6 +59,38 @@ func TestLiveSenderResendsWhatWasNotAcknowledged(t *testing.T) {
 	}
 }
 
+// New effect hits go with the players; the next delta starts after the last
+// acknowledged one (ADR 0154 §8).
+func TestLiveSenderSendsEffectHitsOnce(t *testing.T) {
+	l := &liveSender{}
+	effects := &api.MeterEffects{Names: []api.EffectName{{Name: "Ana"}}, At: []int64{1}, Caster: []int{0}, Target: []int{0}, Spell: []int64{7}}
+	b := &api.Batch{Meter: &api.Meter{Players: meterOf(10).Players, Effects: effects}, EffectsUpTo: 3}
+	d := l.next(b)
+	if d == nil || d.Meter == nil || d.Meter.Effects != effects {
+		t.Fatalf("first delta = %+v", d)
+	}
+	if l.effects != 0 {
+		t.Fatalf("counted before the ack: %d", l.effects)
+	}
+	l.ack()
+	if l.effects != 3 {
+		t.Fatalf("effects sent = %d, want 3", l.effects)
+	}
+	// Same players, new effects: the meter goes again with them.
+	b.EffectsUpTo = 5
+	if d := l.next(b); d == nil || d.Meter == nil || d.Meter.Effects == nil {
+		t.Fatalf("second delta = %+v", d)
+	}
+	// No ack (the send failed): the next one starts at 3 again.
+	b.Meter.Effects, b.EffectsUpTo = nil, 3
+	if d := l.next(b); d != nil {
+		t.Fatalf("delta without news = %+v", d)
+	}
+	if l.effects != 3 {
+		t.Fatalf("effects sent = %d after a failed send", l.effects)
+	}
+}
+
 func TestLiveSenderSplitsABigBacklog(t *testing.T) {
 	l := &liveSender{}
 	b := &api.Batch{}

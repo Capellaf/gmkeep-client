@@ -23,6 +23,8 @@ const (
 	opJoin          = 2
 	evHealthUpdate  = 6
 	evHealthUpdates = 7
+	evCastHit       = 21
+	evCastHits      = 22
 	evNewCharacter  = 29
 	evUpdateMoney   = 81
 	evUpdateFame    = 82
@@ -30,8 +32,8 @@ const (
 )
 
 type player struct {
-	name, guild string
-	at          time.Time // when the name came (evNewCharacter, opJoin)
+	name, guild, alliance string
+	at                    time.Time // when the name came (evNewCharacter, opJoin)
 }
 
 // joinGrace: the opJoin response is large and comes in fragments, so the
@@ -41,7 +43,7 @@ type player struct {
 const joinGrace = 3 * time.Second
 
 type totals struct {
-	name, guild                  string
+	name, guild, alliance        string
 	damage, healing, damageTaken float64
 	// alias is the named totals pending ones moved to once the objectId got a
 	// name: the hits recorded before that go with that name.
@@ -98,6 +100,22 @@ type Reader struct {
 	seen   map[string]struct{}
 	hits   []hitRec
 	totals map[string]*totals
+
+	// effects are the spell effects one player put on another (evCastHit,
+	// evCastHits), for control and debuffs (ADR 0154 §1).
+	effects []effectRec
+	// The hit events have no server time: it is the last server time of a
+	// health change plus the PC time since then, so readers in the same map
+	// agree within a few tens of ms.
+	clockServer int64
+	clockLocal  time.Time
+	clockOK     bool
+}
+
+// effectRec is one effect hit: at is the estimated server time in ms.
+type effectRec struct {
+	at, spell      int64
+	caster, target *totals
 }
 
 var _ protocol.Reader = (*Reader)(nil)
@@ -141,7 +159,7 @@ func (r *Reader) Handle(m protocol.Message) {
 		r.selfKnown = false
 		if id, ok := intParam(p, 0); ok {
 			r.self, r.selfKnown = id, true
-			r.name(id, strParam(p, 2), strParam(p, 58), m.Time)
+			r.name(id, strParam(p, 2), strParam(p, 58), strParam(p, 79), m.Time)
 			if me, named := r.players[id]; named && mine != nil {
 				r.addPending(r.player(me), mine)
 			}
@@ -157,7 +175,7 @@ func (r *Reader) Handle(m protocol.Message) {
 		}
 	case m.Code == evNewCharacter:
 		if id, ok := intParam(p, 0); ok {
-			r.name(id, strParam(p, 1), strParam(p, 8), m.Time)
+			r.name(id, strParam(p, 1), strParam(p, 8), strParam(p, 51), m.Time)
 		}
 		r.weapon(strParam(p, 1), listParam(p, 40))
 	case m.Code == evHealthUpdate:
@@ -166,6 +184,7 @@ func (r *Reader) Handle(m protocol.Message) {
 			return
 		}
 		at, _ := intParam(p, 1)
+		r.tick(at, m.Time)
 		delta, _ := floatParam(p, 2)
 		causer, hasCauser := intParam(p, 6)
 		spell, _ := intParam(p, 7)
@@ -177,10 +196,57 @@ func (r *Reader) Handle(m protocol.Message) {
 			return
 		}
 		at, deltas, causers, spells := listParam(p, 1), listParam(p, 2), listParam(p, 6), listParam(p, 7)
+		if len(at) > 0 {
+			r.tick(int64(at[len(at)-1]), m.Time)
+		}
 		for i, d := range deltas {
 			r.change(target, int64(at.at(i)), d, int64(causers.at(i)), i < len(causers), int64(spells.at(i)))
 		}
+	case m.Code == evCastHit:
+		// [0] target, [1] caster, [2] spell index (docs/eventos-meter.md).
+		target, okT := intParam(p, 0)
+		caster, okC := intParam(p, 1)
+		spell, okS := intParam(p, 2)
+		if okT && okC && okS {
+			r.effect(m.Time, target, caster, spell)
+		}
+	case m.Code == evCastHits:
+		// One target, parallel lists of casters and spells.
+		target, ok := intParam(p, 0)
+		if !ok {
+			return
+		}
+		casters, spells := listParam(p, 1), listParam(p, 2)
+		for i, c := range casters {
+			if i < len(spells) {
+				r.effect(m.Time, target, int64(c), int64(spells[i]))
+			}
+		}
 	}
+}
+
+// tick keeps the server time of the latest health change and when it came.
+func (r *Reader) tick(server int64, local time.Time) {
+	if server <= 0 {
+		return
+	}
+	r.clockServer, r.clockLocal, r.clockOK = server, local, true
+}
+
+// effect records a spell effect one player put on another. The app decides
+// what counts (control, debuffs, enemies only); here only self and mobs are
+// left out, and hits before the first server time of the map.
+func (r *Reader) effect(local time.Time, target, caster, spell int64) {
+	if caster == target || r.mobs[caster] || r.mobs[target] || !r.clockOK {
+		return
+	}
+	at := r.clockServer + local.Sub(r.clockLocal).Milliseconds()
+	r.effects = append(r.effects, effectRec{
+		at:     at,
+		spell:  spell,
+		caster: r.of(caster, r.players[caster]),
+		target: r.of(target, r.players[target]),
+	})
 }
 
 // weapon keeps the mainhand of a player's equipment ([40]: mainhand, offhand,
@@ -194,11 +260,11 @@ func (r *Reader) weapon(name string, equipment nums) {
 	}
 }
 
-func (r *Reader) name(id int64, name, guild string, at time.Time) {
+func (r *Reader) name(id int64, name, guild, alliance string, at time.Time) {
 	if name == "" {
 		return
 	}
-	p := player{name: name, guild: guild, at: at}
+	p := player{name: name, guild: guild, alliance: alliance, at: at}
 	r.players[id] = p
 	if t := r.pending[id]; t != nil {
 		r.addPending(r.player(p), t)
@@ -294,11 +360,19 @@ func (r *Reader) player(p player) *totals {
 	if p.guild != "" {
 		t.guild = p.guild
 	}
+	if p.alliance != "" {
+		t.alliance = p.alliance
+	}
 	return t
 }
 
+// liveMaxEffects caps the effect hits of one live delta (the app takes up to
+// 256 KB); the rest goes in the next one.
+const liveMaxEffects = 5000
+
 // Contribute adds the meter part to the batch: the totals and, except in a
-// preview (the live heartbeat), every hit with a named side (ADR 0148 §1).
+// preview (the live heartbeat), every hit with a named side (ADR 0148 §1). A
+// preview carries the effect hits from b.EffectsFrom on (ADR 0154 §8).
 func (r *Reader) Contribute(b *api.Batch) {
 	m := &api.Meter{Players: []api.MeterPlayer{}}
 	for name, t := range r.totals {
@@ -314,6 +388,9 @@ func (r *Reader) Contribute(b *api.Batch) {
 	sort.Slice(m.Players, func(i, j int) bool { return m.Players[i].Name < m.Players[j].Name })
 	if !b.Preview {
 		m.Hits = r.hitColumns(m.Players)
+		m.Effects, _ = r.effectColumns(m.Players, 0, -1)
+	} else if b.EffectsFrom >= 0 {
+		m.Effects, b.EffectsUpTo = r.effectColumns(m.Players, b.EffectsFrom, liveMaxEffects)
 	}
 	b.Meter = m
 }
@@ -352,4 +429,58 @@ func (r *Reader) hitColumns(players []api.MeterPlayer) *api.MeterHits {
 		out.Delta = append(out.Delta, json.Number(strconv.FormatFloat(h.delta, 'g', -1, 32)))
 	}
 	return out
+}
+
+// effectColumns lays the effect hits from index from on (at most max; all
+// when max is below zero) out in columns, by time, with both sides named
+// (ADR 0154 §1), and says where they ended. Nil when there are none, so
+// an old app sees nothing new.
+func (r *Reader) effectColumns(players []api.MeterPlayer, from, max int) (*api.MeterEffects, int) {
+	end := len(r.effects)
+	if from > end {
+		from = end
+	}
+	if max >= 0 && end-from > max {
+		end = from + max
+	}
+	if from == end {
+		return nil, end
+	}
+	out := &api.MeterEffects{Names: []api.EffectName{}, At: []int64{}, Caster: []int{}, Target: []int{}, Spell: []int64{}}
+	index := map[string]int{}
+	for _, p := range players {
+		index[p.Name] = len(out.Names)
+		t := r.totals[p.Name]
+		n := api.EffectName{Name: p.Name, GuildName: p.GuildName}
+		if t != nil {
+			n.AllianceTag = t.alliance
+		}
+		out.Names = append(out.Names, n)
+	}
+	side := func(t *totals) int {
+		if f := t.final(); f.name != "" {
+			if i, ok := index[f.name]; ok {
+				return i
+			}
+		}
+		return -1
+	}
+	effects := slices.Clone(r.effects[from:end])
+	sort.SliceStable(effects, func(i, j int) bool { return effects[i].at < effects[j].at })
+	prev := int64(0)
+	for _, e := range effects {
+		c, t := side(e.caster), side(e.target)
+		if c < 0 || t < 0 || c == t {
+			continue
+		}
+		out.At = append(out.At, e.at-prev)
+		prev = e.at
+		out.Caster = append(out.Caster, c)
+		out.Target = append(out.Target, t)
+		out.Spell = append(out.Spell, e.spell)
+	}
+	if len(out.At) == 0 {
+		return nil, end
+	}
+	return out, end
 }

@@ -43,6 +43,12 @@ type Batch struct {
 	// Preview is a batch built for the live heartbeat: the meter goes without
 	// its hits. Never sent.
 	Preview bool `json:"-"`
+	// EffectsFrom is, in a preview, the first effect hit to send (the ones
+	// before went in earlier deltas, ADR 0154 §8); below zero, none.
+	EffectsFrom int `json:"-"`
+	// EffectsUpTo is where the effect hits of a preview end: the next delta
+	// starts there once this one is acknowledged.
+	EffectsUpTo int `json:"-"`
 }
 
 // ChestSnapshot is one guild chest tab as read in the game (chest_snapshot).
@@ -72,6 +78,27 @@ type ChestItem struct {
 type Meter struct {
 	Players []MeterPlayer `json:"players"`
 	Hits    *MeterHits    `json:"hits,omitempty"`
+	// Effects are the control and debuff hits between players (0.9.0, ADR 0154).
+	Effects *MeterEffects `json:"effects,omitempty"`
+}
+
+// MeterEffects are the spell effects one player put on another, in columns
+// sorted by time: At is the estimated server time in ms as the difference
+// from the one before, Caster and Target index Names, Spell is the game's
+// spell index. The app picks control and debuffs on enemies from them.
+type MeterEffects struct {
+	Names  []EffectName `json:"names"`
+	At     []int64      `json:"at"`
+	Caster []int        `json:"caster"`
+	Target []int        `json:"target"`
+	Spell  []int64      `json:"spell"`
+}
+
+// EffectName is one player of the effects, with what tells allies from enemies.
+type EffectName struct {
+	Name        string `json:"name"`
+	GuildName   string `json:"guild_name,omitempty"`
+	AllianceTag string `json:"alliance_tag,omitempty"`
 }
 
 // MeterHits are the hits in columns, sorted by server time: At is the server
