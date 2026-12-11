@@ -3,6 +3,13 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.9.2
+
+- Correção: depois que o cliente se atualiza sozinho, o aviso "baixe a versão nova" no GMKeep some na hora, sem
+  precisar fazer uma leitura. Precisa do GMKeep atualizado.
+- Meter: as leituras de ZvZ dos últimos 7 dias são enviadas de novo, sozinhas, para o GMKeep calcular controle e
+  debuff que viraram kill, assistências reais e cobertura de cada jogador.
+
 ## 0.9.1
 
 - Meter: as leituras de ZvZ dos últimos 7 dias são enviadas de novo, sozinhas, para o GMKeep contar os debuffs que

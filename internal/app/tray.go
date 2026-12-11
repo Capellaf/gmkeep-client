@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Capellaf/gmkeep-client/internal/api"
 	"github.com/Capellaf/gmkeep-client/internal/i18n"
 	"github.com/Capellaf/gmkeep-client/internal/update"
 )
@@ -57,6 +58,9 @@ func (a *App) tray(ctx context.Context, inst Installed) error {
 	if a.announceUpdate() {
 		tray.Notify(i18n.T("updateDoneTitle"), i18n.T("updateDoneBody", a.opts.Version))
 	}
+	// Tell the app which version runs now, so its "baixe a X" warning goes
+	// away right after an update (GMKeep v0.26.0, ADR 0156 §1).
+	go a.reportVersion(ctx)
 
 	timer := time.NewTimer(trayFirstCheck)
 	defer timer.Stop()
@@ -69,6 +73,7 @@ func (a *App) tray(ctx context.Context, inst Installed) error {
 			return nil
 		case <-timer.C:
 		}
+		a.reportVersion(ctx)
 		started, err := a.selfUpdate(ctx, Scheme+"://tray")
 		if err != nil {
 			a.log.Warn("self-update", "err", err)
@@ -93,6 +98,23 @@ func (a *App) announceUpdate() bool {
 		a.log.Warn("save notified version", "err", werr)
 	}
 	return err == nil && last != ""
+}
+
+// reportVersion calls the app's /version with the device token, which
+// records the version this PC runs. Only on a paired PC; the tray never pairs.
+func (a *App) reportVersion(ctx context.Context) {
+	if a.tokens == nil {
+		return
+	}
+	tok, err := a.tokens.Load()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := api.NewClient(a.opts.BaseURL, tok, a.opts.Version).Version(ctx); err != nil {
+		a.log.Warn("report version", "err", err)
+	}
 }
 
 // selfUpdate downloads a newer public release and opens it with args; true
