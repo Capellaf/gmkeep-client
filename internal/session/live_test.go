@@ -113,6 +113,31 @@ func TestChestLiveStopsOnAppStopAndOnTray(t *testing.T) {
 	}
 }
 
+// A new reading started while the chest phase waits for "Concluir" takes the PC at once (it used to give up after
+// 20 s with "another reading is running").
+func TestChestLiveYieldsWhenALaterStartAsks(t *testing.T) {
+	_, client := newFakeServer(t)
+	r, _ := newRunner(t, client)
+	r.LiveBeatEvery = time.Hour
+	r.LiveIdle = time.Hour
+	check := make(chan struct{}, 1)
+	check <- struct{}{}
+	r.CheckNow = check
+	done := make(chan StopReason, 1)
+	go func() {
+		reason, _ := r.chestLive(context.Background(), "c1", feed(), nil)
+		done <- reason
+	}()
+	select {
+	case reason := <-done:
+		if reason != StoppedByYield {
+			t.Fatalf("reason = %s", reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the chest phase kept the PC")
+	}
+}
+
 func TestChestLiveRetriesOnceAndGoesOn(t *testing.T) {
 	srv, client := newFakeServer(t)
 	srv.failLives = 2 // the header fails twice and is dropped; the tab goes through

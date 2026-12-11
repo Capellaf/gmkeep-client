@@ -218,6 +218,12 @@ func (a *App) live(ctx context.Context, runner *session.Runner, link *Link) erro
 		tray.Notify("GMKeep", i18n.T("notifyChest"))
 		defer tray.Close()
 	}
+	// A later start (a new reading, or this chest opened again) takes the PC at once instead of failing after
+	// instanceWait while this phase waits for "Concluir" or 30 min idle.
+	check, stopCheck := listenCheck()
+	defer stopCheck()
+	runner.CheckNow = check
+
 	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
 	reason, err := runner.ChestLive(ctx, link.SessionID, sharedCapture(), stop)
 	if err != nil {

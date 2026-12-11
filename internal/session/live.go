@@ -25,8 +25,9 @@ const liveQueue = 256
 // the game traffic and sends each guild chest header and each guild tab as
 // soon as they are seen. The personal bank never leaves the PC. It sends a
 // heartbeat every LiveBeatEvery and ends on the app's stop, on stop, when the
-// server refuses the session, when ctx ends, or after LiveIdle without a new
-// tab. Nothing is written to disk.
+// server refuses the session, when ctx ends, after LiveIdle without a new
+// tab, or when a later start asks for the PC (CheckNow): every tab was already
+// sent, so a new reading never waits for this phase. Nothing is written to disk.
 func (r *Runner) ChestLive(ctx context.Context, id string, start StartCapture, stop <-chan struct{}) (StopReason, error) {
 	return r.chestLive(ctx, id, func(handle func(protocol.Message)) error {
 		var mu sync.Mutex
@@ -81,6 +82,8 @@ func (r *Runner) chestLive(ctx context.Context, id string, subscribe func(handle
 				return StoppedByUser
 			case <-idle.C:
 				return StoppedByIdle
+			case <-r.CheckNow:
+				return StoppedByYield
 			case <-beat.C:
 				hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 				res, err := r.API.Heartbeat(hctx, id, nil, nil)

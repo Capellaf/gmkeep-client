@@ -3,6 +3,11 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.10.2
+
+- Correção: depois de uma ZvZ, o "Comparar com baú" deixava o PC ocupado e o próximo logger não abria ("O cliente não
+  abriu"). Agora, ao iniciar outra leitura, o "Comparar com baú" encerra na hora; as abas já lidas já foram enviadas.
+
 ## 0.10.1
 
 - Correção: o aviso de versão nova voltou. Quando sai uma versão, a bandeja avisa "Atualizando o GMKeep" antes de

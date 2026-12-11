@@ -54,6 +54,7 @@ const (
 	StoppedByExit   StopReason = "exit"   // the context ended (program closing)
 	StoppedByIdle   StopReason = "idle"   // chest_live: no new tab for LiveIdle
 	StoppedByCancel StopReason = "cancel" // heartbeat answered cancel: nothing is sent
+	StoppedByYield  StopReason = "yield"  // chest_live: a later start asked for the PC (CheckNow)
 )
 
 // Runner runs sessions. Zero values of the optional fields get defaults.
@@ -74,7 +75,8 @@ type Runner struct {
 	Sleep          func(ctx context.Context, d time.Duration) error
 	// Readers returns the readers for the session modes; default ReadersFor.
 	Readers func(modes []string) []protocol.Reader
-	// CheckNow makes a recording send its heartbeat at once (a later start asks, ADR 0115 §4); nil = never.
+	// CheckNow makes a recording send its heartbeat at once (a later start asks, ADR 0115 §4) and ends a chest_live
+	// phase, which only sends what it already read, so the new reading gets the PC; nil = never.
 	CheckNow <-chan struct{}
 	// LiveFirstBeat is the first heartbeat of a loot/meter reading, which asks the app whether it takes live
 	// sends (ADR 0122); default 15 s.
