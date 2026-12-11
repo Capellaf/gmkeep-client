@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -132,5 +134,21 @@ func TestWatchLoopAsksToRelogOnce(t *testing.T) {
 	close(stop)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNewerInstalledRestartsTheWatchOnlyForANewerCopy(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := newerInstalled(dir, "0.10.0"); ok {
+		t.Fatal("no version file: nothing to restart on")
+	}
+	if err := os.WriteFile(filepath.Join(dir, versionFile), []byte("0.10.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := newerInstalled(dir, "0.10.0"); ok {
+		t.Fatal("same version: no restart")
+	}
+	if v, ok := newerInstalled(dir, "0.9.3"); !ok || v != "0.10.0" {
+		t.Fatalf("older running copy: got %q %v", v, ok)
 	}
 }

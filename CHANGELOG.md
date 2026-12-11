@@ -3,6 +3,13 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.10.1
+
+- Correção: o aviso de versão nova voltou. Quando sai uma versão, a bandeja avisa "Atualizando o GMKeep" antes de
+  trocar e "GMKeep atualizado" depois, e a procura por versão nova passa a ser de hora em hora.
+- Correção: a vigia da guild, que fica aberta desde o logon, passa a reiniciar sozinha na versão nova depois de uma
+  atualização, em vez de seguir na versão antiga até o próximo logon.
+
 ## 0.10.0
 
 - Meter: o cliente manda quanto tempo cada jogador ficou na tela, para o "Meter viu" medir a presença e não só quem

@@ -170,7 +170,7 @@ func (a *App) run(ctx context.Context) error {
 		}
 		// Opened by hand with a newer release out: the new version installs
 		// itself and shows this window instead (v0.23.6).
-		if started, err := a.selfUpdate(ctx, ""); err != nil {
+		if started, err := a.selfUpdate(ctx, "", nil); err != nil {
 			a.log.Warn("self-update", "err", err)
 		} else if started {
 			return nil

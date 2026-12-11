@@ -41,7 +41,7 @@ func TestSelfUpdateSkipsDevBuilds(t *testing.T) {
 	old := latestRelease
 	latestRelease = "http://127.0.0.1:1/never-called"
 	defer func() { latestRelease = old }()
-	started, err := testApp(t, "dev").selfUpdate(context.Background(), "")
+	started, err := testApp(t, "dev").selfUpdate(context.Background(), "", nil)
 	if started || err != nil {
 		t.Fatalf("dev build: started=%v err=%v", started, err)
 	}

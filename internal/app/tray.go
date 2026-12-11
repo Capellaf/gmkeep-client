@@ -16,12 +16,17 @@ import (
 // Start with Windows and self-update (GMKeep v0.23.6). The installed client
 // runs at logon as gmkeep://tray (runKey): a tray icon with "Sair", no admin
 // and no pairing prompt. It looks for a newer public release a minute after
-// logon and then every few hours; a new one is downloaded into the client's
+// logon and then every hour; a new one is downloaded into the client's
 // folder, checked against the release's checksums.txt and opened, and it
 // installs itself over the old copy (Install) and carries on in the tray.
+// The tray tells the player both steps (GMKeep v0.27.1): "atualizando para X"
+// before it switches, and "atualizado para X" once the new one is up.
 var (
 	trayFirstCheck = time.Minute
-	trayCheckEvery = 6 * time.Hour
+	trayCheckEvery = time.Hour
+	// notifyDelay lets Windows show the tray icon before its first balloon;
+	// a balloon sent while the icon is being added can be dropped.
+	notifyDelay = 3 * time.Second
 	// trayWait is how long a tray waits for the one it replaces to exit.
 	trayWait = 20 * time.Second
 	// latestRelease is a variable so tests can point it at a fake server.
@@ -56,7 +61,11 @@ func (a *App) tray(ctx context.Context, inst Installed) error {
 	}
 	defer tray.Close()
 	if a.announceUpdate() {
-		tray.Notify(i18n.T("updateDoneTitle"), i18n.T("updateDoneBody", a.opts.Version))
+		go func() {
+			time.Sleep(notifyDelay)
+			tray.Notify(i18n.T("updateDoneTitle"), i18n.T("updateDoneBody", a.opts.Version))
+			a.log.Info("update announced", "version", a.opts.Version)
+		}()
 	}
 	// Tell the app which version runs now, so its "baixe a X" warning goes
 	// away right after an update (GMKeep v0.26.0, ADR 0156 §1).
@@ -74,7 +83,12 @@ func (a *App) tray(ctx context.Context, inst Installed) error {
 		case <-timer.C:
 		}
 		a.reportVersion(ctx)
-		started, err := a.selfUpdate(ctx, Scheme+"://tray")
+		started, err := a.selfUpdate(ctx, Scheme+"://tray", func(v string) {
+			tray.Notify(i18n.T("updatingTitle"), i18n.T("updatingBody", v))
+			a.log.Info("update notified", "to", v)
+			// The balloon belongs to this tray: it must show before the process ends.
+			time.Sleep(notifyLinger)
+		})
 		if err != nil {
 			a.log.Warn("self-update", "err", err)
 		}
@@ -119,7 +133,9 @@ func (a *App) reportVersion(ctx context.Context) {
 
 // selfUpdate downloads a newer public release and opens it with args; true
 // when it did, and this process should end. Development builds never update.
-func (a *App) selfUpdate(ctx context.Context, args string) (bool, error) {
+// notify, when set, is told the new version once it is downloaded, before it
+// opens.
+func (a *App) selfUpdate(ctx context.Context, args string, notify func(version string)) (bool, error) {
 	if !update.Newer("999.0.0", a.opts.Version) {
 		return false, nil // "dev" and other non-release builds
 	}
@@ -135,6 +151,9 @@ func (a *App) selfUpdate(ctx context.Context, args string) (bool, error) {
 	path, err := update.Download(ctx, nil, r, filepath.Join(a.dir, UpdateDir))
 	if err != nil {
 		return false, err
+	}
+	if notify != nil {
+		notify(r.Version)
 	}
 	var argv []string
 	if args != "" {

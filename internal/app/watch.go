@@ -13,6 +13,7 @@ import (
 	"github.com/Capellaf/gmkeep-client/internal/i18n"
 	"github.com/Capellaf/gmkeep-client/internal/protocol"
 	"github.com/Capellaf/gmkeep-client/internal/readers/roster"
+	"github.com/Capellaf/gmkeep-client/internal/update"
 )
 
 // Guild watch (ADR 0135 do GMKeep): gmkeep://watch, from "Vigiar a guild" on
@@ -26,7 +27,21 @@ var (
 	// watchRelogAfter: game traffic for this long without the login's list
 	// means the game was already open; the player is asked once to relog.
 	watchRelogAfter = 30 * time.Second
+	// watchVersionEvery: how often a running watch looks at the installed
+	// version. The tray updates the installed copy, but the watch, started
+	// elevated at logon, would keep running the old code until the next logon
+	// (GMKeep v0.27.1): it restarts itself on the new one instead.
+	watchVersionEvery = 10 * time.Minute
 )
+
+// newerInstalled is the installed version when it is newer than running.
+func newerInstalled(dir, running string) (string, bool) {
+	v := readVersion(dir)
+	if v == "" || !update.Newer(v, running) {
+		return "", false
+	}
+	return v, true
+}
 
 type rosterSender interface {
 	SendRoster(ctx context.Context, r api.Roster) error
@@ -110,11 +125,13 @@ func watchRefused(err error) bool {
 // already elevated) and stays in the tray until "Parar vigia", which also
 // removes the task.
 func (a *App) watch(ctx context.Context, client *api.Client) error {
-	release, ok := acquireWatch()
+	held, ok := acquireWatch()
 	if !ok {
 		a.log.Info("guild watch already running")
 		return nil
 	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(held) }
 	defer release()
 	if exe, err := installedExe(a.dir); err != nil {
 		a.log.Warn("guild watch: no installed client", "err", err)
@@ -146,7 +163,42 @@ func (a *App) watch(ctx context.Context, client *api.Client) error {
 			tray.Notify("GMKeep", i18n.T("notifyRelog"))
 		}
 	}
+	var restartTo atomic.Value // the newer installed version, once seen
+	go func() {
+		tick := time.NewTicker(watchVersionEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stop:
+				return
+			case <-tick.C:
+			}
+			if v, newer := newerInstalled(a.dir, a.opts.Version); newer {
+				restartTo.Store(v)
+				stopOnce()
+				return
+			}
+		}
+	}()
 	err = watchLoop(ctx, a.log, subscribe, client, stop, time.Now, relog)
+	if v, _ := restartTo.Load().(string); v != "" && !stopped.Load() {
+		a.log.Info("guild watch restarting on the updated client", "from", a.opts.Version, "to", v)
+		if tray != nil {
+			tray.Notify(i18n.T("updateDoneTitle"), i18n.T("updateDoneBody", v))
+			time.Sleep(notifyLinger)
+		}
+		release()
+		exe, ierr := installedExe(a.dir)
+		if ierr == nil {
+			ierr = startDetached(exe, Scheme+"://watch/")
+		}
+		if ierr != nil {
+			a.log.Warn("guild watch: not restarted", "err", ierr)
+		}
+		return nil
+	}
 	if stopped.Load() {
 		// "Parar vigia": off until "Vigiar a guild" on the page again.
 		if derr := disableWatchTask(); derr != nil {
