@@ -21,10 +21,12 @@ import (
 // sends the control and debuffs (0.9.0, ADR 0154 §7); 0.9.1 sends them once
 // more so the app counts them with its new spell table (ADR 0155); 0.9.2 once
 // more so the app works out the control and pierce that turned into kills
-// (GMKeep v0.26.0, ADR 0156 §2), which it can only do with the hits. Sessions
+// (GMKeep v0.26.0, ADR 0156 §2), which it can only do with the hits; 0.9.3
+// once more so the app works them out again with the server clock lined up
+// and each player's own coverage (GMKeep v0.26.1, ADR 0157). Sessions
 // sent, or sent again, by an older client get their meter rebuilt from the raw
 // capture and sent again.
-const MeterFixedIn = "0.9.2"
+const MeterFixedIn = "0.9.3"
 
 // ReprocessOld rebuilds the meter of the sent sessions whose meter came from a
 // client older than MeterFixedIn and sends it again, one at a time. A session
