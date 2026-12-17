@@ -53,7 +53,7 @@ func reprocessRunner(t *testing.T, a *reprocessAPI) *Runner {
 	return &Runner{
 		Sessions: store.NewSessions(t.TempDir()),
 		API:      a,
-		Version:  "0.11.0",
+		Version:  "0.11.1",
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
@@ -62,7 +62,7 @@ func TestReprocessOldSendsOnceAndMarks(t *testing.T) {
 	a := &reprocessAPI{}
 	r := reprocessRunner(t, a)
 	sentSession(t, r, "old", "0.7.0", []string{api.ModeZvZ})
-	sentSession(t, r, "new", "0.11.0", []string{api.ModeZvZ})
+	sentSession(t, r, "new", "0.11.1", []string{api.ModeZvZ})
 	sentSession(t, r, "chests", "0.6.0", []string{api.ModeChests})
 
 	if err := r.ReprocessOld(context.Background()); err != nil {
@@ -71,7 +71,7 @@ func TestReprocessOldSendsOnceAndMarks(t *testing.T) {
 	if len(a.calls) != 1 || a.calls[0] != "old" {
 		t.Fatalf("calls = %v, want [old]", a.calls)
 	}
-	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.11.0" {
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.11.1" {
 		t.Fatalf("old not marked: %+v", m)
 	}
 	if err := r.ReprocessOld(context.Background()); err != nil || len(a.calls) != 1 {
@@ -95,14 +95,15 @@ func TestReprocessAgainForEffects(t *testing.T) {
 	sentSession(t, r, "v092", "0.9.2", []string{api.ModeZvZ})
 	sentSession(t, r, "v093", "0.9.3", []string{api.ModeZvZ})
 	sentSession(t, r, "v0102", "0.10.2", []string{api.ModeZvZ})
+	sentSession(t, r, "v0110", "0.11.0", []string{api.ModeZvZ})
 	m, _ := r.Sessions.Load("resent")
 	m.ReprocessedBy = "0.7.2"
 	r.Sessions.Save(m)
 	if err := r.ReprocessOld(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(a.calls) != 7 {
-		t.Fatalf("calls = %v, want all seven", a.calls)
+	if len(a.calls) != 8 {
+		t.Fatalf("calls = %v, want all eight", a.calls)
 	}
 }
 
@@ -121,7 +122,7 @@ func TestReprocessOldKeepsWhenTheAppCannotTakeIt(t *testing.T) {
 	if err := r.ReprocessOld(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.11.0" {
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.11.1" {
 		t.Fatalf("refused for good but not marked: %+v", m)
 	}
 }
