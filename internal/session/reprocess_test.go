@@ -53,7 +53,7 @@ func reprocessRunner(t *testing.T, a *reprocessAPI) *Runner {
 	return &Runner{
 		Sessions: store.NewSessions(t.TempDir()),
 		API:      a,
-		Version:  "0.10.0",
+		Version:  "0.11.0",
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
@@ -62,7 +62,7 @@ func TestReprocessOldSendsOnceAndMarks(t *testing.T) {
 	a := &reprocessAPI{}
 	r := reprocessRunner(t, a)
 	sentSession(t, r, "old", "0.7.0", []string{api.ModeZvZ})
-	sentSession(t, r, "new", "0.10.0", []string{api.ModeZvZ})
+	sentSession(t, r, "new", "0.11.0", []string{api.ModeZvZ})
 	sentSession(t, r, "chests", "0.6.0", []string{api.ModeChests})
 
 	if err := r.ReprocessOld(context.Background()); err != nil {
@@ -71,7 +71,7 @@ func TestReprocessOldSendsOnceAndMarks(t *testing.T) {
 	if len(a.calls) != 1 || a.calls[0] != "old" {
 		t.Fatalf("calls = %v, want [old]", a.calls)
 	}
-	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.10.0" {
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.11.0" {
 		t.Fatalf("old not marked: %+v", m)
 	}
 	if err := r.ReprocessOld(context.Background()); err != nil || len(a.calls) != 1 {
@@ -83,7 +83,8 @@ func TestReprocessOldSendsOnceAndMarks(t *testing.T) {
 // debuffs (ADR 0154 §7), and one sent by 0.9.0 was counted with the old spell
 // table (ADR 0155), one sent by 0.9.1 lacks the combat signals (ADR 0156) and
 // one sent by 0.9.2 has the old coverage (ADR 0157) and one sent by 0.9.3
-// lacks presence and effective healing (ADR 0158): 0.10.0 sends them once more.
+// lacks presence and effective healing (ADR 0158) and one sent by 0.10.x
+// lacks health on hit and casts (ADR 0218): 0.11.0 sends them once more.
 func TestReprocessAgainForEffects(t *testing.T) {
 	a := &reprocessAPI{}
 	r := reprocessRunner(t, a)
@@ -93,14 +94,15 @@ func TestReprocessAgainForEffects(t *testing.T) {
 	sentSession(t, r, "v091", "0.9.1", []string{api.ModeZvZ})
 	sentSession(t, r, "v092", "0.9.2", []string{api.ModeZvZ})
 	sentSession(t, r, "v093", "0.9.3", []string{api.ModeZvZ})
+	sentSession(t, r, "v0102", "0.10.2", []string{api.ModeZvZ})
 	m, _ := r.Sessions.Load("resent")
 	m.ReprocessedBy = "0.7.2"
 	r.Sessions.Save(m)
 	if err := r.ReprocessOld(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(a.calls) != 6 {
-		t.Fatalf("calls = %v, want all six", a.calls)
+	if len(a.calls) != 7 {
+		t.Fatalf("calls = %v, want all seven", a.calls)
 	}
 }
 
@@ -119,7 +121,7 @@ func TestReprocessOldKeepsWhenTheAppCannotTakeIt(t *testing.T) {
 	if err := r.ReprocessOld(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.10.0" {
+	if m, _ := r.Sessions.Load("old"); m.ReprocessedBy != "0.11.0" {
 		t.Fatalf("refused for good but not marked: %+v", m)
 	}
 }

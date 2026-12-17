@@ -31,6 +31,17 @@ const (
 	evUpdateMoney   = 81
 	evUpdateFame    = 82
 	evNewMob        = 123
+	evCastStart     = 14
+	evCastCancel    = 16
+	evCastSpell     = 19
+	evRegenHealth   = 91 // evRegenerationHealthChanged
+)
+
+// Cast kinds sent in meter.casts (0.11.0, ADR 0218 §7).
+const (
+	castStart  = 0
+	castDone   = 1
+	castCancel = 2
 )
 
 type player struct {
@@ -69,6 +80,18 @@ type hitRec struct {
 	at, spell      int64
 	delta, eff     float64
 	causer, target *totals
+	// hp is the target's health after the hit (evHealthUpdate [3]); 0 when
+	// unknown (evHealthUpdates, 0.11.0, ADR 0218 §7).
+	hp float64
+}
+
+// castRec is one cast of a player (0.11.0, ADR 0218 §7): start, done or
+// cancelled, with where it went (x, y; zero when unknown).
+type castRec struct {
+	at, spell int64
+	kind      int
+	x, y      float64
+	caster    *totals
 }
 
 // span is a stretch of time a player was in this reader's range, in PC time
@@ -126,6 +149,13 @@ type Reader struct {
 	// effects are the spell effects one player put on another (evCastHit,
 	// evCastHits), for control and debuffs (ADR 0154 §1).
 	effects []effectRec
+	// casts are the casts of players (evCastStart, evCastSpell, evCastCancel).
+	casts []castRec
+	// maxHP is the largest maximum health seen per objectId of the current map
+	// (evNewCharacter [23], evRegenerationHealthChanged [3]); maxByName keeps
+	// it by name once named (0.11.0).
+	maxHP     map[int64]float64
+	maxByName map[string]float64
 	// The hit events have no server time: it is the last server time of a
 	// health change plus the PC time since then, so readers in the same map
 	// agree within a few tens of ms.
@@ -145,14 +175,16 @@ var _ protocol.Reader = (*Reader)(nil)
 // New returns a meter reader.
 func New() *Reader {
 	return &Reader{
-		players: map[int64]player{},
-		pending: map[int64]*totals{},
-		mobs:    map[int64]bool{},
-		weapons: map[string]string{},
-		seen:    map[string]struct{}{},
-		totals:  map[string]*totals{},
-		health:  map[int64]float64{},
-		inRange: map[int64]time.Time{},
+		players:   map[int64]player{},
+		pending:   map[int64]*totals{},
+		mobs:      map[int64]bool{},
+		weapons:   map[string]string{},
+		seen:      map[string]struct{}{},
+		totals:    map[string]*totals{},
+		health:    map[int64]float64{},
+		inRange:   map[int64]time.Time{},
+		maxHP:     map[int64]float64{},
+		maxByName: map[string]float64{},
 	}
 }
 
@@ -191,6 +223,7 @@ func (r *Reader) Handle(m protocol.Message) {
 		r.pending = map[int64]*totals{}
 		r.mobs = map[int64]bool{}
 		r.health = map[int64]float64{}
+		r.maxHP = map[int64]float64{}
 		r.selfKnown = false
 		if id, ok := intParam(p, 0); ok {
 			r.self, r.selfKnown = id, true
@@ -213,6 +246,9 @@ func (r *Reader) Handle(m protocol.Message) {
 		if id, ok := intParam(p, 0); ok {
 			r.name(id, strParam(p, 1), strParam(p, 8), strParam(p, 51), m.Time)
 			r.enter(id, m.Time)
+			if mx, ok := floatParam(p, 23); ok {
+				r.maxHealth(id, mx)
+			}
 		}
 		r.weapon(strParam(p, 1), listParam(p, 40))
 	case m.Code == evLeave:
@@ -239,7 +275,12 @@ func (r *Reader) Handle(m protocol.Message) {
 		eff := r.effective(target, delta, health, hasHealth)
 		causer, hasCauser := intParam(p, 6)
 		spell, _ := intParam(p, 7)
-		r.change(target, at, delta, eff, causer, hasCauser, spell)
+		hp := 0.0
+		if hasHealth && health > 0 {
+			hp = health
+			r.maxHealth(target, health)
+		}
+		r.change(target, at, delta, eff, causer, hasCauser, spell, hp)
 	case m.Code == evHealthUpdates:
 		// Several changes on the same target; [1], [2], [6] and [7] are parallel lists.
 		target, ok := intParam(p, 0)
@@ -253,7 +294,31 @@ func (r *Reader) Handle(m protocol.Message) {
 		// [3] comes as zeros here: the health after each change is unknown.
 		for i, d := range deltas {
 			eff := r.effective(target, d, 0, false)
-			r.change(target, int64(at.at(i)), d, eff, int64(causers.at(i)), i < len(causers), int64(spells.at(i)))
+			r.change(target, int64(at.at(i)), d, eff, int64(causers.at(i)), i < len(causers), int64(spells.at(i)), 0)
+		}
+	case m.Code == evRegenHealth:
+		// [0] objectId, [2] health, [3] maximum health.
+		if id, ok := intParam(p, 0); ok {
+			if mx, ok := floatParam(p, 3); ok {
+				r.maxHealth(id, mx)
+			}
+		}
+	case m.Code == evCastStart:
+		// [0] caster, [2] position, [5] spell index.
+		if id, ok := intParam(p, 0); ok {
+			spell, _ := intParam(p, 5)
+			r.cast(m.Time, id, spell, castStart, listParam(p, 2))
+		}
+	case m.Code == evCastSpell:
+		// [0] caster, [2] position, [3] spell index.
+		if id, ok := intParam(p, 0); ok {
+			spell, _ := intParam(p, 3)
+			r.cast(m.Time, id, spell, castDone, listParam(p, 2))
+		}
+	case m.Code == evCastCancel:
+		// [0] caster; the spell is not sent.
+		if id, ok := intParam(p, 0); ok {
+			r.cast(m.Time, id, -1, castCancel, nil)
 		}
 	case m.Code == evCastHit:
 		// [0] target, [1] caster, [2] spell index (docs/eventos-meter.md).
@@ -346,6 +411,35 @@ func (r *Reader) effect(local time.Time, target, caster, spell int64) {
 	})
 }
 
+// maxHealth keeps the largest maximum health seen for objectId id.
+func (r *Reader) maxHealth(id int64, mx float64) {
+	if mx <= 0 || r.mobs[id] {
+		return
+	}
+	if mx > r.maxHP[id] {
+		r.maxHP[id] = mx
+	}
+	if pl, named := r.players[id]; named && mx > r.maxByName[pl.name] {
+		r.maxByName[pl.name] = mx
+	}
+}
+
+// cast records one cast of a player (ADR 0218 §7); mobs, and casts before the
+// first server time of the map, are left out.
+func (r *Reader) cast(local time.Time, caster, spell int64, kind int, pos nums) {
+	if r.mobs[caster] || !r.clockOK {
+		return
+	}
+	r.casts = append(r.casts, castRec{
+		at:     r.server(local),
+		spell:  spell,
+		kind:   kind,
+		x:      pos.at(0),
+		y:      pos.at(1),
+		caster: r.of(caster, r.players[caster]),
+	})
+}
+
 // weapon keeps the mainhand of a player's equipment ([40]: mainhand, offhand,
 // head, armor, shoes, bag, cape, mount, ...; 0 when empty).
 func (r *Reader) weapon(name string, equipment nums) {
@@ -363,6 +457,9 @@ func (r *Reader) name(id int64, name, guild, alliance string, at time.Time) {
 	}
 	p := player{name: name, guild: guild, alliance: alliance, at: at}
 	r.players[id] = p
+	if mx := r.maxHP[id]; mx > r.maxByName[name] {
+		r.maxByName[name] = mx
+	}
 	if t := r.pending[id]; t != nil {
 		r.addPending(r.player(p), t)
 		delete(r.pending, id)
@@ -381,7 +478,7 @@ func (r *Reader) addPending(t, o *totals) {
 // change applies one health change: delta < 0 is damage, > 0 is healing.
 // at is the server time in ms, the same for every reader in the map, so it
 // tells a retransmission (same at) from a new hit with the same value.
-func (r *Reader) change(target, at int64, delta, eff float64, causer int64, hasCauser bool, spell int64) {
+func (r *Reader) change(target, at int64, delta, eff float64, causer int64, hasCauser bool, spell int64, hp float64) {
 	if delta == 0 {
 		return
 	}
@@ -406,7 +503,7 @@ func (r *Reader) change(target, at int64, delta, eff float64, causer int64, hasC
 	}
 	r.seen[key] = struct{}{}
 
-	h := hitRec{at: at, spell: spell, delta: delta, eff: eff}
+	h := hitRec{at: at, spell: spell, delta: delta, eff: eff, hp: hp}
 	if causerOK {
 		h.causer = r.of(causer, cp)
 	}
@@ -490,6 +587,7 @@ func (r *Reader) Contribute(b *api.Batch) {
 		m.Hits = r.hitColumns(m.Players)
 		m.Effects, _ = r.effectColumns(m.Players, 0, -1)
 		m.Presence = r.presenceColumns(m.Players)
+		m.Casts = r.castColumns(m.Players)
 	} else if b.EffectsFrom >= 0 {
 		m.Effects, b.EffectsUpTo = r.effectColumns(m.Players, b.EffectsFrom, liveMaxEffects)
 	}
@@ -503,7 +601,7 @@ func (r *Reader) hitColumns(players []api.MeterPlayer) *api.MeterHits {
 	index := map[string]int{}
 	for _, p := range players {
 		index[p.Name] = len(out.Names)
-		out.Names = append(out.Names, api.MeterName{Name: p.Name, GuildName: p.GuildName, WeaponItemID: p.WeaponItemID})
+		out.Names = append(out.Names, api.MeterName{Name: p.Name, GuildName: p.GuildName, WeaponItemID: p.WeaponItemID, MaxHP: int64(math.Round(r.maxByName[p.Name]))})
 	}
 	side := func(t *totals) int {
 		if t == nil {
@@ -529,6 +627,41 @@ func (r *Reader) hitColumns(players []api.MeterPlayer) *api.MeterHits {
 		out.Spell = append(out.Spell, h.spell)
 		out.Delta = append(out.Delta, json.Number(strconv.FormatFloat(h.delta, 'g', -1, 32)))
 		out.Eff = append(out.Eff, json.Number(strconv.FormatFloat(h.eff, 'g', -1, 32)))
+		out.HP = append(out.HP, int64(math.Round(h.hp)))
+	}
+	return out
+}
+
+// castColumns lays the casts of named players out in columns, by server time
+// (0.11.0, ADR 0218 §7): Who indexes the players, At is the server time in ms
+// as the difference from the cast before, Kind is 0 start, 1 done, 2
+// cancelled, X and Y the position rounded to the meter. Nil when there are
+// none, so an old app sees nothing new.
+func (r *Reader) castColumns(players []api.MeterPlayer) *api.MeterCasts {
+	index := map[string]int{}
+	for i, p := range players {
+		index[p.Name] = i
+	}
+	casts := slices.Clone(r.casts)
+	sort.SliceStable(casts, func(i, j int) bool { return casts[i].at < casts[j].at })
+	out := &api.MeterCasts{Who: []int{}, At: []int64{}, Spell: []int64{}, Kind: []int{}, X: []int64{}, Y: []int64{}}
+	prev := int64(0)
+	for _, c := range casts {
+		f := c.caster.final()
+		i, ok := index[f.name]
+		if !ok || f.name == "" {
+			continue
+		}
+		out.Who = append(out.Who, i)
+		out.At = append(out.At, c.at-prev)
+		prev = c.at
+		out.Spell = append(out.Spell, c.spell)
+		out.Kind = append(out.Kind, c.kind)
+		out.X = append(out.X, int64(math.Round(c.x)))
+		out.Y = append(out.Y, int64(math.Round(c.y)))
+	}
+	if len(out.At) == 0 {
+		return nil
 	}
 	return out
 }

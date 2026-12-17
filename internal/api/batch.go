@@ -82,6 +82,21 @@ type Meter struct {
 	Effects *MeterEffects `json:"effects,omitempty"`
 	// Presence is when each player was in this reader's range (0.10.0, ADR 0158).
 	Presence *MeterPresence `json:"presence,omitempty"`
+	// Casts are the casts of players: start, done and cancelled (0.11.0, ADR 0218 §7).
+	Casts *MeterCasts `json:"casts,omitempty"`
+}
+
+// MeterCasts are the casts of players in columns sorted by time: Who indexes
+// Players, At is the estimated server time in ms as the difference from the
+// one before, Spell the game's spell index (-1 when the game does not say,
+// a cancel), Kind 0 start, 1 done, 2 cancelled, X and Y the position.
+type MeterCasts struct {
+	Who   []int   `json:"who"`
+	At    []int64 `json:"at"`
+	Spell []int64 `json:"spell"`
+	Kind  []int   `json:"kind"`
+	X     []int64 `json:"x"`
+	Y     []int64 `json:"y"`
 }
 
 // MeterPresence are the stretches each player spent in the reader's range,
@@ -126,6 +141,9 @@ type MeterHits struct {
 	// Eff is, per hit, the part of a heal that raised the health (the rest is
 	// overheal; 0.10.0, ADR 0158); for damage it is the delta.
 	Eff []json.Number `json:"eff,omitempty"`
+	// HP is, per hit, the target's health after it; 0 when unknown (0.11.0,
+	// ADR 0218 §7).
+	HP []int64 `json:"hp,omitempty"`
 }
 
 // MeterName is one player the hits name.
@@ -133,6 +151,8 @@ type MeterName struct {
 	Name         string `json:"name"`
 	GuildName    string `json:"guild_name,omitempty"`
 	WeaponItemID string `json:"weapon_item_id,omitempty"`
+	// MaxHP is the largest maximum health the reader saw (0.11.0, ADR 0218 §7).
+	MaxHP int64 `json:"max_hp,omitempty"`
 }
 
 // MeterPlayer is the total of one player seen by this reader.

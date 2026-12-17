@@ -3,6 +3,13 @@
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
 GitHub Release e falha se ela não existir.
 
+## 0.11.0
+
+- Meter: o cliente manda a vida do alvo em cada golpe e as habilidades usadas por cada jogador, para o GMKeep medir o
+  desempenho por função (cura na hora certa, controle que interrompeu, dano que matou).
+- Meter: as leituras de ZvZ dos últimos 7 dias são enviadas de novo, sozinhas, com esses dados. Precisa do GMKeep
+  atualizado.
+
 ## 0.10.2
 
 - Correção: depois de uma ZvZ, o "Comparar com baú" deixava o PC ocupado e o próximo logger não abria ("O cliente não
