@@ -1,10 +1,15 @@
 # Changelog
 
-Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
-GitHub Release e falha se ela não existir. Da 0.12.0 em diante, a mesma seção também precisa existir em
-`CHANGELOG.en.md` e `CHANGELOG.es.md`: as três vão juntas nas notas do Release, e o GMKeep mostra a da língua de cada
-jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas frases que o
-jogador entenda sem saber como o cliente funciona.
+Cada versão tem uma seção `## X.Y.Z`. Um PR não escolhe a versão: põe as notas numa seção `## Unreleased` no topo
+(cria se não existir), nos três arquivos (`CHANGELOG.md`, `CHANGELOG.en.md`, `CHANGELOG.es.md`). O workflow de release,
+com o campo da versão vazio, troca `## Unreleased` pela próxima versão (minor se algum item não for `- Correção: …`,
+senão patch), faz o commit na `main` e usa o texto das três seções como notas do GitHub Release; o GMKeep mostra a da
+língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
+frases que o jogador entenda sem saber como o cliente funciona.
+
+## 0.13.2
+
+- Correção: o vigia volta a criar a tarefa de início com o Windows, que a 0.13.1 não conseguia registrar.
 
 ## 0.13.1
 

@@ -1,7 +1,11 @@
 # Changelog (English)
 
-The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. The release workflow fails when the published version has
-no section here (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
+The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. New notes go in a `## Unreleased` section at the top, which
+the release workflow renames to the version (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
+
+## 0.13.2
+
+- Fix: the watch creates its start-with-Windows task again, which 0.13.1 could not register.
 
 ## 0.13.1
 

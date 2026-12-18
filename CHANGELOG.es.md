@@ -1,7 +1,12 @@
 # Changelog (español)
 
-Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. El workflow de release falla cuando la versión publicada
-no tiene sección aquí (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0 solo están en portugués.
+Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. Las notas nuevas van en una sección `## Unreleased`
+arriba, que el workflow de release renombra a la versión (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0
+solo están en portugués.
+
+## 0.13.2
+
+- Corrección: el vigía vuelve a crear su tarea de inicio con Windows, que la 0.13.1 no lograba registrar.
 
 ## 0.13.1
 

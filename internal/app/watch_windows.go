@@ -123,7 +123,7 @@ func registerWatchTask(svc, folder *ole.IDispatch, exe string) error {
 				return err
 			}
 			defer p.Release()
-			return putAll(p, "UserId", u.Username, "LogonType", taskLogonInteractiveToken, "RunLevel", taskRunLevelHighest)
+			return putAll(p, "RunLevel", taskRunLevelHighest)
 		},
 		func() error {
 			s, err := dispatch(oleutil.GetProperty(def, "Settings"))
@@ -165,12 +165,27 @@ func registerWatchTask(svc, folder *ole.IDispatch, exe string) error {
 			return fmt.Errorf("task scheduler: %w", err)
 		}
 	}
-	res, err := oleutil.CallMethod(folder, "RegisterTaskDefinition", watchTask, def, taskCreateOrUpdate, u.Username, "", taskLogonInteractiveToken, "")
+	// No user or password (VT_NULL): with an interactive token the task runs
+	// as whoever logs on; an empty-string password made Windows refuse it
+	// (0.13.1).
+	res, err := oleutil.CallMethod(folder, "RegisterTaskDefinition", watchTask, def, taskCreateOrUpdate, nil, nil, taskLogonInteractiveToken)
 	if err != nil {
-		return fmt.Errorf("task scheduler register: %w", err)
+		return fmt.Errorf("task scheduler register: %w", oleDetail(err))
 	}
 	res.Clear()
 	return nil
+}
+
+// oleDetail adds the HRESULT that go-ole leaves out of its message.
+func oleDetail(err error) error {
+	var oe *ole.OleError
+	if errors.As(err, &oe) {
+		if ex, ok := oe.SubError().(ole.EXCEPINFO); ok {
+			return fmt.Errorf("%w (scode 0x%08x)", err, uint32(ex.SCODE()))
+		}
+		return fmt.Errorf("%w (hresult 0x%08x)", err, uint32(oe.Code()))
+	}
+	return err
 }
 
 // dispatch takes the IDispatch out of a call result.
