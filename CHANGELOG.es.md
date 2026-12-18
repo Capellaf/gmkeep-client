@@ -3,6 +3,11 @@
 Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. El workflow de release falla cuando la versión publicada
 no tiene sección aquí (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0 solo están en portugués.
 
+## 0.13.1
+
+- Corrección: el vigía crea su tarea de inicio con Windows de otra forma y solo cuando falta; la forma anterior hacía que
+  Windows Defender bloqueara el cliente.
+
 ## 0.13.0
 
 - Con el vigía activo, tu Tablero del Destino y la plata de tus bancos llegan solos a la pantalla Specs de GMKeep.

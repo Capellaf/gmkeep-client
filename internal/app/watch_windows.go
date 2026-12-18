@@ -2,11 +2,15 @@ package app
 
 import (
 	"errors"
-	"os/exec"
+	"fmt"
+	"os/user"
 	"path/filepath"
-	"syscall"
+	"runtime"
 
+	"github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // watchTask is the Windows scheduled task that opens the guild watch at logon.
@@ -15,22 +19,180 @@ const (
 	watchMutex = `Local\GMKeepClientWatch`
 )
 
-// enableWatchTask creates (or replaces) the logon task, elevated, so the
-// watch opens without a UAC prompt at each logon. Needs administrator.
+// taskTreeKey is where Windows lists the scheduled tasks by name.
+const taskTreeKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\`
+
+// enableWatchTask creates the logon task, elevated, so the watch opens
+// without a UAC prompt at each logon. Needs administrator. Since 0.13.1 it
+// goes through the Task Scheduler API and only when the task is missing:
+// running schtasks.exe /Create /RL HIGHEST for a program in AppData at every
+// start made Windows Defender remove it as a trojan (18/12/2026). The task
+// always runs the installed path, so an existing one needs no change.
 func enableWatchTask(exe string) error {
-	run := `"` + exe + `" ` + Scheme + `://watch`
-	return schtasks("/Create", "/F", "/TN", watchTask, "/SC", "ONLOGON", "/RL", "HIGHEST", "/TR", run)
+	if watchTaskExists() {
+		return nil
+	}
+	return withTaskFolder(func(svc, folder *ole.IDispatch) error {
+		return registerWatchTask(svc, folder, exe)
+	})
 }
 
 // disableWatchTask removes the logon task.
 func disableWatchTask() error {
-	return schtasks("/Delete", "/F", "/TN", watchTask)
+	if !watchTaskExists() {
+		return nil
+	}
+	return withTaskFolder(func(_, folder *ole.IDispatch) error {
+		_, err := oleutil.CallMethod(folder, "DeleteTask", watchTask, 0)
+		return err
+	})
 }
 
-func schtasks(args ...string) error {
-	cmd := exec.Command("schtasks.exe", args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd.Run()
+// watchTaskExists reads the task list in the registry.
+func watchTaskExists() bool {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, taskTreeKey+watchTask, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	k.Close()
+	return true
+}
+
+// Task Scheduler 2.0 constants (taskschd.h).
+const (
+	taskTriggerLogon          = 9
+	taskActionExec            = 0
+	taskRunLevelHighest       = 1
+	taskLogonInteractiveToken = 3
+	taskCreateOrUpdate        = 6
+)
+
+// withTaskFolder connects to the Task Scheduler on a thread of its own (COM
+// needs one) and hands f the service and the root folder.
+func withTaskFolder(f func(svc, folder *ole.IDispatch) error) error {
+	done := make(chan error, 1)
+	go func() {
+		// The thread ends with the goroutine, COM state included.
+		runtime.LockOSThread()
+		done <- func() error {
+			if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
+				return fmt.Errorf("task scheduler: %w", err)
+			}
+			defer ole.CoUninitialize()
+			unk, err := oleutil.CreateObject("Schedule.Service")
+			if err != nil {
+				return fmt.Errorf("task scheduler: %w", err)
+			}
+			defer unk.Release()
+			svc, err := unk.QueryInterface(ole.IID_IDispatch)
+			if err != nil {
+				return err
+			}
+			defer svc.Release()
+			if _, err := oleutil.CallMethod(svc, "Connect"); err != nil {
+				return fmt.Errorf("task scheduler connect: %w", err)
+			}
+			folder, err := dispatch(oleutil.CallMethod(svc, "GetFolder", `\`))
+			if err != nil {
+				return err
+			}
+			defer folder.Release()
+			return f(svc, folder)
+		}()
+	}()
+	return <-done
+}
+
+// registerWatchTask builds the task: at the user's logon, highest run level,
+// "<exe>" gmkeep://watch, with no time limit (schtasks.exe stopped it after
+// 72 hours).
+func registerWatchTask(svc, folder *ole.IDispatch, exe string) error {
+	u, err := user.Current()
+	if err != nil {
+		return err
+	}
+	def, err := dispatch(oleutil.CallMethod(svc, "NewTask", 0))
+	if err != nil {
+		return err
+	}
+	defer def.Release()
+	steps := []func() error{
+		func() error {
+			p, err := dispatch(oleutil.GetProperty(def, "Principal"))
+			if err != nil {
+				return err
+			}
+			defer p.Release()
+			return putAll(p, "UserId", u.Username, "LogonType", taskLogonInteractiveToken, "RunLevel", taskRunLevelHighest)
+		},
+		func() error {
+			s, err := dispatch(oleutil.GetProperty(def, "Settings"))
+			if err != nil {
+				return err
+			}
+			defer s.Release()
+			return putAll(s, "DisallowStartIfOnBatteries", false, "StopIfGoingOnBatteries", false, "ExecutionTimeLimit", "PT0S")
+		},
+		func() error {
+			ts, err := dispatch(oleutil.GetProperty(def, "Triggers"))
+			if err != nil {
+				return err
+			}
+			defer ts.Release()
+			t, err := dispatch(oleutil.CallMethod(ts, "Create", taskTriggerLogon))
+			if err != nil {
+				return err
+			}
+			defer t.Release()
+			return putAll(t, "UserId", u.Username)
+		},
+		func() error {
+			as, err := dispatch(oleutil.GetProperty(def, "Actions"))
+			if err != nil {
+				return err
+			}
+			defer as.Release()
+			a, err := dispatch(oleutil.CallMethod(as, "Create", taskActionExec))
+			if err != nil {
+				return err
+			}
+			defer a.Release()
+			return putAll(a, "Path", exe, "Arguments", Scheme+"://watch")
+		},
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return fmt.Errorf("task scheduler: %w", err)
+		}
+	}
+	res, err := oleutil.CallMethod(folder, "RegisterTaskDefinition", watchTask, def, taskCreateOrUpdate, u.Username, "", taskLogonInteractiveToken, "")
+	if err != nil {
+		return fmt.Errorf("task scheduler register: %w", err)
+	}
+	res.Clear()
+	return nil
+}
+
+// dispatch takes the IDispatch out of a call result.
+func dispatch(v *ole.VARIANT, err error) (*ole.IDispatch, error) {
+	if err != nil {
+		return nil, err
+	}
+	d := v.ToIDispatch()
+	if d == nil {
+		return nil, errors.New("task scheduler: empty answer")
+	}
+	return d, nil
+}
+
+// putAll sets name/value pairs on d.
+func putAll(d *ole.IDispatch, kv ...any) error {
+	for i := 0; i+1 < len(kv); i += 2 {
+		if _, err := oleutil.PutProperty(d, kv[i].(string), kv[i+1]); err != nil {
+			return fmt.Errorf("%s: %w", kv[i], err)
+		}
+	}
+	return nil
 }
 
 // installedExe is the installed copy of the client, which the task runs.

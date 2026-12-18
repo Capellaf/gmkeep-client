@@ -3,6 +3,11 @@
 The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. The release workflow fails when the published version has
 no section here (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
 
+## 0.13.1
+
+- Fix: the watch creates its start-with-Windows task another way and only when it is missing; the old way made Windows Defender
+  block the client.
+
 ## 0.13.0
 
 - With the watch on, your Destiny Board and the silver in your banks go to the GMKeep Specs screen on their own.

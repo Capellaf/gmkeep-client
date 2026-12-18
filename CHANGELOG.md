@@ -6,6 +6,11 @@ GitHub Release e falha se ela não existir. Da 0.12.0 em diante, a mesma seção
 jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas frases que o
 jogador entenda sem saber como o cliente funciona.
 
+## 0.13.1
+
+- Correção: o vigia cria a tarefa de início com o Windows de outro jeito e só quando ela falta; o jeito antigo fazia o Windows
+  Defender bloquear o cliente.
+
 ## 0.13.0
 
 - Com o vigia ligado, o Quadro do Destino e o patrimônio dos seus bancos vão sozinhos para a tela Specs do GMKeep.
