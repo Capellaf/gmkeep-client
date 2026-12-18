@@ -60,16 +60,25 @@ func (a *App) tray(ctx context.Context, inst Installed) error {
 		return err
 	}
 	defer tray.Close()
-	if a.announceUpdate() {
-		go func() {
-			time.Sleep(notifyDelay)
-			tray.Notify(i18n.T("updateDoneTitle"), i18n.T("updateDoneBody", a.opts.Version))
-			a.log.Info("update announced", "version", a.opts.Version)
-		}()
-	}
 	// Tell the app which version runs now, so its "baixe a X" warning goes
-	// away right after an update (GMKeep v0.26.0, ADR 0156 §1).
-	go a.reportVersion(ctx)
+	// away right after an update (GMKeep v0.26.0, ADR 0156 §1). After an
+	// update, the answer also brings the version's notes for the balloon
+	// (GMKeep v0.43.0, ADR 0225 §5); clicking it opens them all on the site.
+	announce := a.announceUpdate()
+	go func() {
+		info := a.reportVersion(ctx)
+		if !announce {
+			return
+		}
+		time.Sleep(notifyDelay)
+		body, link := updateBalloon(a.opts.Version, info)
+		if ln, ok := tray.(linkNotifier); ok && link != "" {
+			ln.NotifyLink(i18n.T("updateDoneTitle"), body, link)
+		} else {
+			tray.Notify(i18n.T("updateDoneTitle"), body)
+		}
+		a.log.Info("update announced", "version", a.opts.Version)
+	}()
 
 	timer := time.NewTimer(trayFirstCheck)
 	defer timer.Stop()
@@ -116,19 +125,60 @@ func (a *App) announceUpdate() bool {
 
 // reportVersion calls the app's /version with the device token, which
 // records the version this PC runs. Only on a paired PC; the tray never pairs.
-func (a *App) reportVersion(ctx context.Context) {
+func (a *App) reportVersion(ctx context.Context) *api.VersionInfo {
 	if a.tokens == nil {
-		return
+		return nil
 	}
 	tok, err := a.tokens.Load()
 	if err != nil {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := api.NewClient(a.opts.BaseURL, tok, a.opts.Version).Version(ctx); err != nil {
+	c := api.NewClient(a.opts.BaseURL, tok, a.opts.Version)
+	c.Lang = i18n.Tag()
+	info, err := c.Version(ctx)
+	if err != nil {
 		a.log.Warn("report version", "err", err)
+		return nil
 	}
+	return info
+}
+
+// linkNotifier is a tray whose balloon opens a link when clicked (Windows).
+type linkNotifier interface {
+	NotifyLink(title, msg, url string)
+}
+
+// balloonMax keeps the balloon text under the 256 characters Windows shows.
+const balloonMax = 250
+
+// updateBalloon is the "GMKeep atualizado" text: the version line plus the
+// first two notes of that version, when the GMKeep sent them, and the link to
+// all of them. Notes of another version (the site already has a newer one)
+// are left out.
+func updateBalloon(version string, info *api.VersionInfo) (string, string) {
+	body := i18n.T("updateDoneBody", version)
+	if info == nil || strings.TrimPrefix(info.LatestVersion, "v") != strings.TrimPrefix(version, "v") {
+		return body, ""
+	}
+	for i, n := range info.Notes {
+		if i == 2 {
+			break
+		}
+		line := "\n• " + strings.TrimSpace(n)
+		if r := []rune(body + line); len(r) > balloonMax {
+			body = string(r[:balloonMax-1]) + "…"
+			break
+		}
+		body += line
+	}
+	if len(info.Notes) > 0 && info.NotesURL != "" {
+		if r := []rune(body + "\n" + i18n.T("updateDoneMore")); len(r) <= balloonMax+5 {
+			body += "\n" + i18n.T("updateDoneMore")
+		}
+	}
+	return body, info.NotesURL
 }
 
 // selfUpdate downloads a newer public release and opens it with args; true

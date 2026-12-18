@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/Capellaf/gmkeep-client/internal/i18n"
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -60,8 +61,11 @@ const (
 	wmRBtnUp   = 0x0205
 	wmApp      = 0x8000
 	wmTrayIcon = wmApp + 1
-	wmSetTip   = wmApp + 2
-	wmNotify   = wmApp + 3
+	// ninBalloonUserClick (NIN_BALLOONUSERCLICK, WM_USER+5) comes in lParam of
+	// the tray callback when the player clicks the balloon.
+	ninBalloonUserClick = 0x0405
+	wmSetTip            = wmApp + 2
+	wmNotify            = wmApp + 3
 
 	wsCaption   = 0x00C00000
 	wsSysMenu   = 0x00080000
@@ -336,6 +340,7 @@ type winTray struct {
 	stopped   bool
 	infoTitle string
 	info      string
+	infoURL   string // opened when the balloon is clicked; "" for none
 	done      chan struct{}
 }
 
@@ -369,6 +374,15 @@ func startTray(tip, label string, onStop func()) (Tray, error) {
 		handlers.Store(hwnd, handler(func(hwnd uintptr, msg uint32, _, l uintptr) (uintptr, bool) {
 			switch msg {
 			case wmTrayIcon:
+				if l == ninBalloonUserClick {
+					t.mu.Lock()
+					link := t.infoURL
+					t.mu.Unlock()
+					if link != "" {
+						_ = windows.ShellExecute(0, utf16("open"), utf16(link), nil, nil, windows.SW_SHOWNORMAL)
+					}
+					return 0, true
+				}
 				if l == wmRBtnUp || l == wmLBtnUp {
 					if t.showMenu() {
 						go onStop()
@@ -436,8 +450,17 @@ func (t *winTray) balloon() {
 
 // Notify shows a Windows notification from the tray icon.
 func (t *winTray) Notify(title, msg string) {
+	t.NotifyLink(title, msg, "")
+}
+
+// NotifyLink is Notify whose balloon opens url when clicked (GMKeep ADR 0225
+// §5: the notes of the version just installed). Only http(s) links open.
+func (t *winTray) NotifyLink(title, msg, url string) {
+	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+		url = ""
+	}
 	t.mu.Lock()
-	t.infoTitle, t.info = title, msg
+	t.infoTitle, t.info, t.infoURL = title, msg, url
 	t.mu.Unlock()
 	procPostMessage.Call(t.hwnd, wmNotify, 0, 0)
 }

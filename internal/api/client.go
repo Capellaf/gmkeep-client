@@ -105,7 +105,9 @@ type Client struct {
 	BaseURL       string
 	Token         string
 	ClientVersion string
-	HTTP          *http.Client
+	// Lang, when set, goes as Accept-Language (the notes of /version).
+	Lang string
+	HTTP *http.Client
 }
 
 // NewClient returns a client for baseURL (DefaultBaseURL when empty).
@@ -319,6 +321,11 @@ type VersionInfo struct {
 	MinVersion    string `json:"min_version"`
 	LatestVersion string `json:"latest_version"`
 	DownloadURL   string `json:"download_url"`
+	// Notes are up to 5 lines of the latest version's notes, in the
+	// Accept-Language; NotesURL opens them all on the site (GMKeep ADR 0225 §5).
+	// Both are empty on a GMKeep before v0.43.0.
+	Notes    []string `json:"notes"`
+	NotesURL string   `json:"notes_url"`
 }
 
 // Version returns the minimum and latest client versions.
@@ -358,6 +365,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, headers 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set(VersionHeader, c.ClientVersion)
 	req.Header.Set("User-Agent", "gmkeep-client/"+c.ClientVersion)
+	if c.Lang != "" {
+		req.Header.Set("Accept-Language", c.Lang)
+	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}

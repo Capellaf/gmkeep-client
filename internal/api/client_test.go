@@ -136,3 +136,20 @@ func TestIsRefusedOnlyForRefusalCodes(t *testing.T) {
 		}
 	}
 }
+
+// GMKeep ADR 0225 §5: /version answers the notes in the client's language.
+func TestVersionSendsLanguageAndReadsNotes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept-Language") != "es" {
+			t.Errorf("Accept-Language = %q", r.Header.Get("Accept-Language"))
+		}
+		io.WriteString(w, `{"latest_version":"0.12.0","notes":["Uno"],"notes_url":"https://x.test/cliente"}`)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "tok", "0.12.0")
+	c.Lang = "es"
+	info, err := c.Version(context.Background())
+	if err != nil || len(info.Notes) != 1 || info.Notes[0] != "Uno" || info.NotesURL != "https://x.test/cliente" {
+		t.Fatalf("info = %+v, err = %v", info, err)
+	}
+}

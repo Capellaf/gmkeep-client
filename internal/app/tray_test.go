@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/Capellaf/gmkeep-client/internal/api"
+	"github.com/Capellaf/gmkeep-client/internal/i18n"
 	"github.com/Capellaf/gmkeep-client/internal/store"
 )
 
@@ -67,5 +70,34 @@ func TestReportVersionSendsTokenAndVersion(t *testing.T) {
 	a.reportVersion(context.Background())
 	if path != "/api/client/v1/version" || auth != "Bearer tok" || version != "0.9.2" {
 		t.Fatalf("got path=%q auth=%q version=%q", path, auth, version)
+	}
+}
+
+// GMKeep ADR 0225 §5: after an update the balloon shows two notes of that
+// version and opens all of them on the site.
+func TestUpdateBalloon(t *testing.T) {
+	i18n.Set(i18n.PT)
+	info := &api.VersionInfo{
+		LatestVersion: "0.12.0",
+		Notes:         []string{"Novidade um.", "Novidade dois.", "Novidade três."},
+		NotesURL:      "https://gmkeep.test/cliente?novidades=0.12.0",
+	}
+	body, link := updateBalloon("0.12.0", info)
+	if !strings.Contains(body, "• Novidade dois.") || strings.Contains(body, "três") {
+		t.Fatalf("body = %q", body)
+	}
+	if !strings.HasSuffix(body, i18n.T("updateDoneMore")) || link != info.NotesURL {
+		t.Fatalf("body = %q, link = %q", body, link)
+	}
+	// Notes of another version and an old GMKeep without notes: just the version line.
+	if body, link := updateBalloon("0.11.2", info); body != i18n.T("updateDoneBody", "0.11.2") || link != "" {
+		t.Fatalf("other version: %q %q", body, link)
+	}
+	if body, _ := updateBalloon("0.12.0", nil); body != i18n.T("updateDoneBody", "0.12.0") {
+		t.Fatalf("nil info: %q", body)
+	}
+	long := &api.VersionInfo{LatestVersion: "0.12.0", Notes: []string{strings.Repeat("a", 400)}}
+	if body, _ := updateBalloon("0.12.0", long); len([]rune(body)) > balloonMax {
+		t.Fatalf("too long: %d", len([]rune(body)))
 	}
 }

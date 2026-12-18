@@ -1,7 +1,15 @@
 # Changelog
 
 Cada versão tem uma seção `## X.Y.Z`. O workflow de release usa o texto da seção da versão publicada como notas do
-GitHub Release e falha se ela não existir.
+GitHub Release e falha se ela não existir. Da 0.12.0 em diante, a mesma seção também precisa existir em
+`CHANGELOG.en.md` e `CHANGELOG.es.md`: as três vão juntas nas notas do Release, e o GMKeep mostra a da língua de cada
+jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas frases que o
+jogador entenda sem saber como o cliente funciona.
+
+## 0.12.0
+
+- Depois de atualizar, o aviso "GMKeep atualizado" mostra as duas primeiras novidades da versão. Clique no aviso para
+  ver todas no site.
 
 ## 0.11.2
 
