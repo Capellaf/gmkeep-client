@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Capellaf/gmkeep-client/internal/api"
 	"github.com/Capellaf/gmkeep-client/internal/protocol"
 )
 
@@ -82,5 +83,49 @@ func TestOwnWeapon(t *testing.T) {
 	r.Handle(eq)
 	if r.weapons["Eu"] != "T8_2H_AXE_AVALON@3" {
 		t.Fatalf("weapon = %q", r.weapons["Eu"])
+	}
+}
+
+// A player who swaps weapons after the fight, in front of a reader still
+// reading, keeps the weapon used in the fight: the most used one is sent, not
+// the last seen. With no action under any weapon, the last seen goes.
+func TestWeaponMostUsed(t *testing.T) {
+	r := New()
+	items := map[int]string{8574: "T8_2H_AXE_AVALON@3", 6982: "T4_MAIN_FIRESTAFF@2"}
+	r.ItemName = func(i int) (string, bool) { s, ok := items[i]; return s, ok }
+	equip := func(id int64, item int16) protocol.Message {
+		return protocol.Message{Kind: protocol.Event, Code: evEquipment, Params: map[byte]any{0: id, 2: []int16{item, 0}}, Time: t0}
+	}
+	msgs := []protocol.Message{
+		join(1, "Eu", "G"),
+		character(5, "Ana", "G"),
+		character(6, "Rex", "G"),
+		equip(5, 8574),
+		hit(9, 5, -100, 1000),
+		hit(9, 5, -100, 1001),
+		{Kind: protocol.Event, Code: evCastHit, Params: map[byte]any{0: int64(9), 1: int64(5), 2: int64(77)}, Time: t0},
+		equip(5, 6982), // swapped after the fight
+		hit(9, 5, -10, 1002),
+		equip(6, 6982), // Rex never acted
+	}
+	for _, m := range msgs {
+		if m.Time.IsZero() {
+			m.Time = t0
+		}
+		r.Handle(m)
+	}
+	b := api.NewBatch("s", "v", []string{api.ModeZvZ}, time.Time{}, time.Time{})
+	r.Contribute(b)
+	got := byName(b.Meter)
+	if w := got["Ana"].WeaponItemID; w != "T8_2H_AXE_AVALON@3" {
+		t.Errorf("Ana weapon = %q, want the axe used in the fight", w)
+	}
+	if w := r.mainWeapon("Rex"); w != "T4_MAIN_FIRESTAFF@2" {
+		t.Errorf("Rex weapon = %q, want the last seen", w)
+	}
+	for _, n := range b.Meter.Hits.Names {
+		if n.Name == "Ana" && n.WeaponItemID != "T8_2H_AXE_AVALON@3" {
+			t.Errorf("Ana weapon in hits = %q", n.WeaponItemID)
+		}
 	}
 }

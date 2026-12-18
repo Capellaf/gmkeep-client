@@ -111,6 +111,11 @@ type Reader struct {
 	// weapons is the main weapon last seen per player name (evNewCharacter
 	// [40][0], the mainhand slot of the equipment).
 	weapons map[string]string
+	// used counts, per player name, the actions (damage, heals, effects,
+	// casts) done with each weapon held at the time. The weapon sent is the
+	// most used one, not the last seen: a player who swaps weapons after the
+	// fight, in front of a reader still reading, keeps the fight's weapon.
+	used map[string]map[string]int
 
 	// players maps the objectIds of the current map to players. The game
 	// reuses objectIds per map, so it is cleared on every opJoin, except the
@@ -179,6 +184,7 @@ func New() *Reader {
 		pending:   map[int64]*totals{},
 		mobs:      map[int64]bool{},
 		weapons:   map[string]string{},
+		used:      map[string]map[string]int{},
 		seen:      map[string]struct{}{},
 		totals:    map[string]*totals{},
 		health:    map[int64]float64{},
@@ -403,6 +409,7 @@ func (r *Reader) effect(local time.Time, target, caster, spell int64) {
 		return
 	}
 	at := r.server(local)
+	r.use(r.players[caster])
 	r.effects = append(r.effects, effectRec{
 		at:     at,
 		spell:  spell,
@@ -430,6 +437,7 @@ func (r *Reader) cast(local time.Time, caster, spell int64, kind int, pos nums) 
 	if r.mobs[caster] || !r.clockOK {
 		return
 	}
+	r.use(r.players[caster])
 	r.casts = append(r.casts, castRec{
 		at:     r.server(local),
 		spell:  spell,
@@ -449,6 +457,34 @@ func (r *Reader) weapon(name string, equipment nums) {
 	if id, ok := r.ItemName(int(equipment[0])); ok {
 		r.weapons[name] = id
 	}
+}
+
+// use counts one action of player p with the weapon they hold now.
+func (r *Reader) use(p player) {
+	w := r.weapons[p.name]
+	if p.name == "" || w == "" {
+		return
+	}
+	n := r.used[p.name]
+	if n == nil {
+		n = map[string]int{}
+		r.used[p.name] = n
+	}
+	n[w]++
+}
+
+// mainWeapon is the weapon player name used the most in this reading; with
+// no action under a known weapon, the last one seen. A tie keeps the last
+// seen when it is one of the tied, otherwise the first by name.
+func (r *Reader) mainWeapon(name string) string {
+	last := r.weapons[name]
+	best, most := last, r.used[name][last]
+	for w, n := range r.used[name] {
+		if n > most || (n == most && w < best && best != last) {
+			best, most = w, n
+		}
+	}
+	return best
 }
 
 func (r *Reader) name(id int64, name, guild, alliance string, at time.Time) {
@@ -506,6 +542,9 @@ func (r *Reader) change(target, at int64, delta, eff float64, causer int64, hasC
 	h := hitRec{at: at, spell: spell, delta: delta, eff: eff, hp: hp}
 	if causerOK {
 		h.causer = r.of(causer, cp)
+	}
+	if dealt || healed {
+		r.use(cp)
 	}
 	if !r.mobs[target] {
 		h.target = r.of(target, tp)
@@ -575,7 +614,7 @@ func (r *Reader) Contribute(b *api.Batch) {
 		m.Players = append(m.Players, api.MeterPlayer{
 			Name:         name,
 			GuildName:    t.guild,
-			WeaponItemID: r.weapons[name],
+			WeaponItemID: r.mainWeapon(name),
 			Damage:       int64(math.Round(t.damage)),
 			Healing:      int64(math.Round(t.healing)),
 			DamageTaken:  int64(math.Round(t.damageTaken)),
