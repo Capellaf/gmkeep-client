@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Capellaf/gmkeep-client/internal/aodp"
 	"github.com/Capellaf/gmkeep-client/internal/api"
 	"github.com/Capellaf/gmkeep-client/internal/capture"
 	"github.com/Capellaf/gmkeep-client/internal/i18n"
@@ -149,15 +150,23 @@ func (a *App) watch(ctx context.Context, client *api.Client) error {
 	}
 	capture.OnError = func(err error) { a.log.Warn("capture", "err", err) }
 	start := sharedCapture()
+	pas := newPassive(a.opts.Version)
 	subscribe := func(handle func(protocol.Message)) error {
 		var mu sync.Mutex
-		dec := protocol.NewDecoder(handle)
-		return start(func(ts time.Time, _ string, payload []byte) {
+		dec := protocol.NewDecoder(func(m protocol.Message) {
+			handle(m)
+			pas.Handle(m)
+		})
+		return start(func(ts time.Time, from string, payload []byte) {
+			pas.noteFrom(from)
 			mu.Lock()
 			dec.Feed(ts, payload)
 			mu.Unlock()
 		})
 	}
+	go pas.run(ctx, a.log, client, stop)
+	go pas.uploadMarket(ctx, a.log, aodp.New(a.opts.Version), stop)
+	go a.watchFeatures(ctx, client, pas, stop)
 	relog := func() {
 		if tray != nil {
 			tray.Notify("GMKeep", i18n.T("notifyRelog"))
@@ -207,4 +216,30 @@ func (a *App) watch(ctx context.Context, client *api.Client) error {
 		a.log.Info("guild watch turned off")
 	}
 	return a.handleAuth(err)
+}
+
+// featuresEvery: how often the watch asks the app which passive sends are on.
+var featuresEvery = time.Hour
+
+// watchFeatures turns the market upload to the AODP on or off as the app says
+// (GMKeep ADR 0235 §4); it stays off while the app does not answer.
+func (a *App) watchFeatures(ctx context.Context, client *api.Client, p *passive, stop <-chan struct{}) {
+	for {
+		c, cancel := context.WithTimeout(ctx, 30*time.Second)
+		info, err := client.Version(c)
+		cancel()
+		if err == nil {
+			if on := info.Features.AODPUpload; on != p.marketOn.Load() {
+				p.marketOn.Store(on)
+				a.log.Info("market upload to the AODP", "on", on)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-time.After(featuresEvery):
+		}
+	}
 }

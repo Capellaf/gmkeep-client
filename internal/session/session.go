@@ -9,7 +9,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -373,16 +372,8 @@ func (l *liveSender) next(b *api.Batch) *api.LiveDelta {
 			l.pending.deaths = append(l.pending.deaths, k)
 		}
 	}
-	if b.Meter != nil && len(b.Meter.Players) > 0 {
-		if raw, err := json.Marshal(b.Meter.Players); err == nil && (string(raw) != l.meter || b.Meter.Effects != nil) {
-			// New effect hits go with the players they index (the totals again, which never add up).
-			d.Meter = &api.Meter{Players: b.Meter.Players, Effects: b.Meter.Effects}
-			l.pending.meter = string(raw)
-		}
-		if b.Meter.Effects != nil {
-			l.pending.effects = b.EffectsUpTo
-		}
-	}
+	// The meter goes only in the import after the stop (GMKeep ADR 0235 §1): a
+	// live meter of other players would work like an auto-inspect.
 	if len(d.Loot) == 0 && len(d.Deaths) == 0 && d.Meter == nil {
 		return nil
 	}

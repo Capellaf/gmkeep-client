@@ -3,6 +3,13 @@
 Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. El workflow de release falla cuando la versión publicada
 no tiene sección aquí (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0 solo están en portugués.
 
+## 0.13.0
+
+- Con el vigía activo, tu Tablero del Destino y la plata de tus bancos llegan solos a la pantalla Specs de GMKeep.
+- Con el vigía activo, las pestañas de cofre del gremio vinculadas a un bien en Finanzas se actualizan solas al abrirlas.
+- Con el vigía activo, abrir la ventana de la temporada del gremio en el juego actualiza la pantalla Temporada de GMKeep.
+- El meter ahora llega a GMKeep solo al final de la lectura, con todo lo demás.
+
 ## 0.12.0
 
 - Después de actualizar, el aviso "GMKeep actualizado" muestra las dos primeras novedades de la versión. Haz clic en el

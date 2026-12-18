@@ -316,6 +316,63 @@ func (c *Client) SendRoster(ctx context.Context, r Roster) error {
 	return c.do(ctx, http.MethodPost, "/roster", r, nil, nil)
 }
 
+// AccountBoard is the Destiny Board as the game sends it (evFullAchievementInfo):
+// node indices in achievements.xml order; Completed are at level 100.
+type AccountBoard struct {
+	Completed  []int     `json:"completed"`
+	InProgress []int     `json:"in_progress"`
+	Levels     []int     `json:"levels"`
+	ReadAt     time.Time `json:"read_at"`
+}
+
+// AccountBank is one bank of "Visão geral de bens" (opAssetOverview).
+type AccountBank struct {
+	Name    string `json:"name"`
+	Cluster string `json:"cluster"`
+	Items   int    `json:"items"`
+	Value   int64  `json:"value"`
+}
+
+// AccountAssets are the banks of the player's account.
+type AccountAssets struct {
+	Banks  []AccountBank `json:"banks"`
+	ReadAt time.Time     `json:"read_at"`
+}
+
+// Account is what the watch read from the player's own account (GMKeep ADR 0235 §2).
+type Account struct {
+	Board  *AccountBoard  `json:"board,omitempty"`
+	Assets *AccountAssets `json:"assets,omitempty"`
+}
+
+// SendAccount sends the player's Destiny Board and banks.
+func (c *Client) SendAccount(ctx context.Context, a Account) error {
+	return c.do(ctx, http.MethodPost, "/account", a, nil, nil)
+}
+
+// Season is the guild season window (op 447 + op 152, GMKeep ADR 0235 §5).
+type Season struct {
+	Season   int            `json:"season"`
+	Points   int            `json:"points"`
+	Rank     *int           `json:"rank"`
+	BySource map[string]int `json:"bySource"`
+	ReadAt   time.Time      `json:"readAt"`
+}
+
+// SendSeason sends the guild season read.
+func (c *Client) SendSeason(ctx context.Context, s Season) error {
+	return c.do(ctx, http.MethodPost, "/season", s, nil, nil)
+}
+
+// SendWatchChests sends guild chest tabs the watch saw opened (GMKeep ADR 0235 §3).
+func (c *Client) SendWatchChests(ctx context.Context, clientVersion string, tabs []ChestSnapshot) error {
+	body := struct {
+		ClientVersion string          `json:"client_version"`
+		Tabs          []ChestSnapshot `json:"tabs"`
+	}{clientVersion, tabs}
+	return c.do(ctx, http.MethodPost, "/chests", body, nil, nil)
+}
+
 // VersionInfo is the answer to Version.
 type VersionInfo struct {
 	MinVersion    string `json:"min_version"`
@@ -326,6 +383,10 @@ type VersionInfo struct {
 	// Both are empty on a GMKeep before v0.43.0.
 	Notes    []string `json:"notes"`
 	NotesURL string   `json:"notes_url"`
+	// Features turned on by the app (GMKeep ADR 0235 §4).
+	Features struct {
+		AODPUpload bool `json:"aodp_upload"`
+	} `json:"features"`
 }
 
 // Version returns the minimum and latest client versions.

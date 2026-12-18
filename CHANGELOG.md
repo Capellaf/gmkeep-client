@@ -6,6 +6,13 @@ GitHub Release e falha se ela não existir. Da 0.12.0 em diante, a mesma seção
 jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas frases que o
 jogador entenda sem saber como o cliente funciona.
 
+## 0.13.0
+
+- Com o vigia ligado, o Quadro do Destino e o patrimônio dos seus bancos vão sozinhos para a tela Specs do GMKeep.
+- Com o vigia ligado, as abas de baú da guild ligadas a um bem no Financeiro atualizam sozinhas quando você as abre.
+- Com o vigia ligado, abrir a janela da temporada da guild no jogo atualiza a tela Temporada do GMKeep.
+- O meter agora vai para o GMKeep só no fim da leitura, junto com o resto.
+
 ## 0.12.0
 
 - Depois de atualizar, o aviso "GMKeep atualizado" mostra as duas primeiras novidades da versão. Clique no aviso para
