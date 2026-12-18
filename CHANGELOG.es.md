@@ -4,6 +4,11 @@ Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. Las notas nueva
 arriba, que el workflow de release renombra a la versión (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0
 solo están en portugués.
 
+## 0.13.3
+
+- Corrección: el "Descargar" del sitio siempre baja el cliente con el mismo nombre, `gmkeep-client.exe`, en vez de un
+  archivo con el número de versión.
+
 ## 0.13.2
 
 - Corrección: el vigía vuelve a crear su tarea de inicio con Windows, que la 0.13.1 no lograba registrar.

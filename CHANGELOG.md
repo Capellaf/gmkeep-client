@@ -7,6 +7,11 @@ senão patch), faz o commit na `main` e usa o texto das três seções como nota
 língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
 frases que o jogador entenda sem saber como o cliente funciona.
 
+## 0.13.3
+
+- Correção: o "Baixar" do site sempre baixa o cliente com o mesmo nome, `gmkeep-client.exe`, em vez de um arquivo com o
+  número da versão.
+
 ## 0.13.2
 
 - Correção: o vigia volta a criar a tarefa de início com o Windows, que a 0.13.1 não conseguia registrar.
