@@ -364,15 +364,6 @@ func (c *Client) SendSeason(ctx context.Context, s Season) error {
 	return c.do(ctx, http.MethodPost, "/season", s, nil, nil)
 }
 
-// SendWatchChests sends guild chest tabs the watch saw opened (GMKeep ADR 0235 §3).
-func (c *Client) SendWatchChests(ctx context.Context, clientVersion string, tabs []ChestSnapshot) error {
-	body := struct {
-		ClientVersion string          `json:"client_version"`
-		Tabs          []ChestSnapshot `json:"tabs"`
-	}{clientVersion, tabs}
-	return c.do(ctx, http.MethodPost, "/chests", body, nil, nil)
-}
-
 // VersionInfo is the answer to Version.
 type VersionInfo struct {
 	MinVersion    string `json:"min_version"`

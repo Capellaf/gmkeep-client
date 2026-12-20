@@ -7,6 +7,11 @@ senão patch), faz o commit na `main` e usa o texto das três seções como nota
 língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
 frases que o jogador entenda sem saber como o cliente funciona.
 
+## 0.14.0
+
+- O vigia não lê mais os baús da guild sozinho: os baús são lidos só pelo botão no site ("Ler baús agora" e "Ler o
+  baú agora").
+
 ## 0.13.3
 
 - Correção: o "Baixar" do site sempre baixa o cliente com o mesmo nome, `gmkeep-client.exe`, em vez de um arquivo com o

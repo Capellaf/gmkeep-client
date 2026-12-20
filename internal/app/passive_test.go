@@ -14,7 +14,6 @@ import (
 type fakePassive struct {
 	accounts []api.Account
 	seasons  []api.Season
-	tabs     [][]api.ChestSnapshot
 }
 
 func (f *fakePassive) SendAccount(_ context.Context, a api.Account) error {
@@ -24,11 +23,6 @@ func (f *fakePassive) SendAccount(_ context.Context, a api.Account) error {
 
 func (f *fakePassive) SendSeason(_ context.Context, s api.Season) error {
 	f.seasons = append(f.seasons, s)
-	return nil
-}
-
-func (f *fakePassive) SendWatchChests(_ context.Context, _ string, t []api.ChestSnapshot) error {
-	f.tabs = append(f.tabs, t)
 	return nil
 }
 

@@ -3,6 +3,11 @@
 The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. New notes go in a `## Unreleased` section at the top, which
 the release workflow renames to the version (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
 
+## 0.14.0
+
+- The watch no longer reads the guild chests on its own: chests are read only by the button on the site ("Read chests
+  now" and "Read the chest now").
+
 ## 0.13.3
 
 - Fix: the site's "Download" always gets the client with the same name, `gmkeep-client.exe`, instead of a file with

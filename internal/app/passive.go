@@ -11,24 +11,21 @@ import (
 	"github.com/Capellaf/gmkeep-client/internal/api"
 	"github.com/Capellaf/gmkeep-client/internal/protocol"
 	"github.com/Capellaf/gmkeep-client/internal/readers/account"
-	"github.com/Capellaf/gmkeep-client/internal/readers/chest"
 	"github.com/Capellaf/gmkeep-client/internal/readers/season"
 )
 
 // Passive reads of the guild watch (GMKeep ADR 0235): with the client in the
 // tray, what the player opens in the game goes to GMKeep on its own, with no
-// reading started: the player's Destiny Board and banks, the guild chest tabs
-// (the app keeps only those linked to an asset), the guild season window, and
-// the market orders, which go to the Albion Data Project when the app turns it
-// on. Only what the game already sent to this PC; nothing is ever sent to the
-// game.
+// reading started: the player's Destiny Board and banks, the guild season
+// window, and the market orders, which go to the Albion Data Project when the
+// app turns it on. Guild chests are read only by a button on the web (GMKeep
+// ADR 0251), never here. Only what the game already sent to this PC; nothing is
+// ever sent to the game.
 var (
 	// passiveEvery: how often what was read is looked at and sent.
 	passiveEvery = 10 * time.Second
 	// accountGap: the account goes at most this often (the board comes at every zone change).
 	accountGap = 10 * time.Minute
-	// chestQuiet: tabs go once no new tab was opened for this long.
-	chestQuiet = 5 * time.Second
 	// marketQueue: market answers waiting for the AODP; more are dropped.
 	marketQueue = 8
 )
@@ -36,7 +33,6 @@ var (
 type passiveSender interface {
 	SendAccount(ctx context.Context, a api.Account) error
 	SendSeason(ctx context.Context, s api.Season) error
-	SendWatchChests(ctx context.Context, clientVersion string, tabs []api.ChestSnapshot) error
 }
 
 type marketBatch struct {
@@ -50,9 +46,6 @@ type passive struct {
 	version  string
 	acct     *account.Reader
 	season   *season.Reader
-	chest    *chest.Reader
-	tabs     map[string]api.ChestSnapshot
-	lastTab  time.Time
 	sentAcct time.Time
 	location string
 	server   int
@@ -67,21 +60,9 @@ func newPassive(version string) *passive {
 		version: version,
 		acct:    account.New(),
 		season:  season.New(),
-		tabs:    map[string]api.ChestSnapshot{},
 		market:  make(chan marketBatch, marketQueue),
 	}
-	p.newChest()
 	return p
-}
-
-// newChest starts a fresh chest reader: on a zone change the item objects of
-// the old zone are gone, so the reader does not grow for hours.
-func (p *passive) newChest() {
-	p.chest = chest.New()
-	p.chest.OnTab = func(s api.ChestSnapshot) {
-		p.tabs[s.GameTabID] = s
-		p.lastTab = s.ReadAt
-	}
 }
 
 // noteFrom remembers the realm of the game server a packet came from.
@@ -101,11 +82,9 @@ func (p *passive) Handle(m protocol.Message) {
 		if loc, ok := m.Params[8].(string); ok {
 			p.location = loc
 		}
-		p.newChest()
 	}
 	p.acct.Handle(m)
 	p.season.Handle(m)
-	p.chest.Handle(m)
 	if m.Kind == protocol.Response && p.marketOn.Load() {
 		switch m.OperationName() {
 		case "opAuctionGetOffers", "opAuctionGetRequests":
@@ -129,13 +108,6 @@ func (p *passive) flush(ctx context.Context, log *slog.Logger, send passiveSende
 		acctOK = false
 	}
 	seasonRead, seasonOK := p.season.Take()
-	var tabs []api.ChestSnapshot
-	if len(p.tabs) > 0 && now.Sub(p.lastTab) >= chestQuiet {
-		for _, t := range p.tabs {
-			tabs = append(tabs, t)
-		}
-		p.tabs = map[string]api.ChestSnapshot{}
-	}
 	p.mu.Unlock()
 
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -159,14 +131,6 @@ func (p *passive) flush(ctx context.Context, log *slog.Logger, send passiveSende
 			p.season.Done()
 			p.mu.Unlock()
 			log.Info("season sent", "season", seasonRead.Season, "points", seasonRead.Points)
-		}
-	}
-	if len(tabs) > 0 {
-		if err := send.SendWatchChests(c, p.version, tabs); err != nil {
-			// Not kept: the tab goes again the next time someone opens it.
-			log.Warn("chest tabs not sent", "err", err, "tabs", len(tabs))
-		} else {
-			log.Info("chest tabs sent", "tabs", len(tabs))
 		}
 	}
 }
