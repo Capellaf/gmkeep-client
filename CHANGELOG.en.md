@@ -3,6 +3,11 @@
 The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. New notes go in a `## Unreleased` section at the top, which
 the release workflow renames to the version (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
 
+## 0.15.0
+
+- The client sends the abilities (Q, W, E, R, D and F) of whoever dies in the fight, so GMKeep shows them on the
+  killboard and regear death and warns when they differ from the build.
+
 ## 0.14.0
 
 - The watch no longer reads the guild chests on its own: chests are read only by the button on the site ("Read chests

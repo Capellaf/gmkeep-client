@@ -1,6 +1,7 @@
 package loot
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -124,6 +125,29 @@ func TestPlayerKillerAndRepeatedDeath(t *testing.T) {
 	b := run(New(), []protocol.Message{died, died})
 	if len(b.Deaths) != 1 || b.Deaths[0].KillerName != "Matador" {
 		t.Fatalf("deaths = %+v", b.Deaths)
+	}
+}
+
+// The victim's active spells go with the death: from evNewCharacter, then the
+// last evCharacterEquipmentChanged; swap, potion and food are left out.
+func TestDeathSpells(t *testing.T) {
+	spells := func(v ...int16) []int16 { return append(v, -1, -1, -1, -1, -1, -1, 4467, 4336) }
+	b := run(New(), []protocol.Message{
+		event(t0, evNewCharacter, map[byte]any{0: int64(10), 1: "Morto", 43: spells(3297, 3311, 3337, 3963, 4068, 4118)}),
+		event(t0, evEquipmentChanged, map[byte]any{0: int64(10), 7: spells(3297, 3305, 3337, 3963, 4068, -1)}),
+		event(t0, evNewCharacter, map[byte]any{0: int64(11), 1: "Outro", 43: spells(-1, -1, -1, -1, -1, -1)}),
+		event(t0, evDied, map[byte]any{1: int64(10), 2: "Morto", 9: int64(20), 10: "Matador"}),
+		event(t0.Add(time.Second), evDied, map[byte]any{1: int64(11), 2: "Outro", 9: int64(20), 10: "Matador"}),
+	})
+	if len(b.Deaths) != 2 {
+		t.Fatalf("deaths = %+v", b.Deaths)
+	}
+	want := []int{3297, 3305, 3337, 3963, 4068, -1}
+	if got := b.Deaths[0].VictimSpells; !slices.Equal(got, want) {
+		t.Errorf("spells = %v, want %v", got, want)
+	}
+	if b.Deaths[1].VictimSpells != nil {
+		t.Errorf("no spell seen must go empty, got %v", b.Deaths[1].VictimSpells)
 	}
 }
 

@@ -198,6 +198,9 @@ type Death struct {
 	TS         time.Time `json:"ts"`
 	VictimName string    `json:"victim_name"`
 	KillerName string    `json:"killer_name,omitempty"`
+	// VictimSpells are the active spells of the victim as last seen: the game's
+	// spell index of Q, W, E, R, D and F, -1 for none (client after 0.14.0).
+	VictimSpells []int `json:"victim_spells,omitempty"`
 }
 
 // NewBatch returns an empty batch with non-nil lists, so they encode as [].

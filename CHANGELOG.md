@@ -7,6 +7,11 @@ senão patch), faz o commit na `main` e usa o texto das três seções como nota
 língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
 frases que o jogador entenda sem saber como o cliente funciona.
 
+## 0.15.0
+
+- O cliente manda as habilidades (Q, W, E, R, D e F) de quem morre na luta, para o GMKeep mostrar na morte do
+  killboard e do regear e avisar quando estão diferentes da build.
+
 ## 0.14.0
 
 - O vigia não lê mais os baús da guild sozinho: os baús são lidos só pelo botão no site ("Ler baús agora" e "Ler o

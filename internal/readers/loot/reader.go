@@ -27,6 +27,7 @@ const (
 	evInventoryPutItem    = 26
 	evNewCharacter        = 29
 	evNewEquipmentItem    = 30
+	evEquipmentChanged    = 90 // evCharacterEquipmentChanged
 	evNewSimpleItem       = 32
 	evNewLoot             = 98
 	evAttachItemContainer = 99
@@ -94,8 +95,14 @@ type Reader struct {
 
 	self, selfGuild string
 	guilds          map[string]string // player name → guild
-	deadNames       map[string]bool
-	chestNames      map[string]string // internal name of a chest seen → label
+	// spells are the active spells each player had on last sight (Q W E R D F,
+	// evNewCharacter [43], evCharacterEquipmentChanged [7]); objNames maps the
+	// objectId of the change event back to the name. The game never sends the
+	// passives of other players.
+	spells     map[string][]int
+	objNames   map[int64]string
+	deadNames  map[string]bool
+	chestNames map[string]string // internal name of a chest seen → label
 
 	// Valid only in the current map; cleared on opJoin, except what came
 	// just before it (joinGrace).
@@ -116,6 +123,8 @@ var _ protocol.Reader = (*Reader)(nil)
 func New() *Reader {
 	r := &Reader{
 		guilds:     map[string]string{},
+		spells:     map[string][]int{},
+		objNames:   map[int64]string{},
 		deadNames:  map[string]bool{},
 		chestNames: map[string]string{},
 		deathKey:   map[string]bool{},
@@ -197,6 +206,14 @@ func (r *Reader) Handle(m protocol.Message) {
 	case evNewCharacter:
 		if name := strParam(p, 1); name != "" {
 			r.guilds[name] = strParam(p, 8)
+			if id, ok := intParam(p, 0); ok {
+				r.objNames[id] = name
+			}
+			r.keepSpells(name, p[43])
+		}
+	case evEquipmentChanged:
+		if id, ok := intParam(p, 0); ok && r.objNames[id] != "" {
+			r.keepSpells(r.objNames[id], p[7])
 		}
 	case evNewEquipmentItem, evNewSimpleItem:
 		id, ok := intParam(p, 0)
@@ -351,12 +368,35 @@ func (r *Reader) died(ts time.Time, p map[byte]any) {
 	}
 	r.deathKey[key] = true
 	r.deadNames[victim] = true
-	d := api.Death{TS: ts.UTC(), VictimName: victim}
+	d := api.Death{TS: ts.UTC(), VictimName: victim, VictimSpells: r.spells[victim]}
 	// A killer equal to the victim is a death with no player killer (a mob).
 	if killer, kid, vid := strParam(p, 10), intOr(p, 9, -1), intOr(p, 1, -2); killer != "" && kid != vid {
 		d.KillerName = killer
 	}
 	r.deaths = append(r.deaths, d)
+}
+
+// activeSpells is how many entries of the spell list are the gear's active
+// spells: Q, W and E of the weapon, R of the armor, D of the head, F of the
+// shoes. The rest are swap slots, the potion and the food.
+const activeSpells = 6
+
+// keepSpells keeps the active spells of a player from a spell list of the
+// game ([]int16, -1 = none); a list without any is ignored.
+func (r *Reader) keepSpells(name string, v any) {
+	list, ok := v.([]int16)
+	if !ok || len(list) < activeSpells {
+		return
+	}
+	out := make([]int, activeSpells)
+	has := false
+	for i := range out {
+		out[i] = int(list[i])
+		has = has || list[i] >= 0
+	}
+	if has {
+		r.spells[name] = out
+	}
 }
 
 // Contribute adds the loot and the deaths to the batch.

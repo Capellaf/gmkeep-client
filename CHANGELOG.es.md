@@ -4,6 +4,11 @@ Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. Las notas nueva
 arriba, que el workflow de release renombra a la versión (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0
 solo están en portugués.
 
+## 0.15.0
+
+- El cliente envía las habilidades (Q, W, E, R, D y F) de quien muere en la pelea, para que GMKeep las muestre en la
+  muerte del killboard y del regear y avise cuando son distintas de la build.
+
 ## 0.14.0
 
 - El vigía ya no lee los cofres de la guild solo: los cofres se leen solo con el botón del sitio ("Leer cofres ahora"
