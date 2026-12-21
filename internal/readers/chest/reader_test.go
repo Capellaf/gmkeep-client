@@ -313,3 +313,96 @@ func TestHooksGetGuildHeaderAndTabsOnly(t *testing.T) {
 		t.Fatalf("want 3 guild tabs, got %d", len(tabs))
 	}
 }
+
+// openTabMsgs opens tab "A" (container guid(9)) with object 10 (3 pies) in slot 0 and object 11 (1 pie) in slot 1.
+func openTabMsgs() []protocol.Message {
+	return []protocol.Message{
+		ev("evGuildVaultInfo", 0, map[byte]any{0: int64(1), 1: "loc", 2: guid(1), 3: []string{"A"}}),
+		ev("evNewSimpleItem", 1, map[byte]any{0: int64(10), 1: int16(772), 2: int16(3), 4: int64(10_000)}),
+		ev("evNewSimpleItem", 1, map[byte]any{0: int64(11), 1: int16(772), 2: int16(1), 4: int64(10_000)}),
+		ev("evAttachItemContainer", 2, map[byte]any{0: int64(1), 1: guid(9), 2: guid(1), 3: []int64{10, 11, 0, 0}}),
+	}
+}
+
+func units(s api.ChestSnapshot) int {
+	n := 0
+	for _, i := range s.Items {
+		n += i.Qty
+	}
+	return n
+}
+
+func hooked(msgs []protocol.Message) []api.ChestSnapshot {
+	var tabs []api.ChestSnapshot
+	r := New()
+	r.OnTab = func(s api.ChestSnapshot) { tabs = append(tabs, s) }
+	for _, m := range msgs {
+		r.Handle(m)
+	}
+	return tabs
+}
+
+func TestOpenTabFollowsWithdrawSplitAndDeposit(t *testing.T) {
+	msgs := append(openTabMsgs(),
+		// object 11 goes to the inventory (another container)
+		ev("evInventoryPutItem", 3, map[byte]any{0: int64(11), 2: guid(8), 3: int16(2)}),
+		// split: object 10 now holds 2, the new object 12 (1) goes to the inventory
+		ev("evNewSimpleItem", 4, map[byte]any{0: int64(12), 1: int16(772), 2: int16(1), 4: int64(10_000)}),
+		ev("evInventoryPutItem", 4, map[byte]any{0: int64(12), 1: int16(1), 2: guid(8), 3: int16(3)}),
+		ev("evNewSimpleItem", 4, map[byte]any{0: int64(10), 1: int16(772), 2: int16(2), 4: int64(10_000)}),
+		ev("evInventoryPutItem", 4, map[byte]any{0: int64(10), 2: guid(9), 3: int16(4)}),
+		// deposit: object 13 (5) into slot 3
+		ev("evNewSimpleItem", 5, map[byte]any{0: int64(13), 1: int16(772), 2: int16(5), 4: int64(10_000)}),
+		ev("evInventoryPutItem", 5, map[byte]any{0: int64(13), 1: int16(3), 2: guid(9), 3: int16(5)}),
+		ev("evDetachItemContainer", 6, map[byte]any{0: guid(9)}),
+	)
+	got := hooked(msgs)
+	if len(got) != 2 {
+		t.Fatalf("want the opening and the closing, got %d", len(got))
+	}
+	if units(got[0]) != 4 || units(got[1]) != 7 || len(got[1].Items) != 2 {
+		t.Fatalf("opening %d units, closing %+v", units(got[0]), got[1].Items)
+	}
+	if !got[1].ReadAt.Equal(time.Unix(1_700_000_005, 0)) {
+		t.Errorf("closing read at %v, want the last change", got[1].ReadAt)
+	}
+	if s := run(t, msgs); len(s) != 1 || units(s[0]) != 7 {
+		t.Errorf("batch keeps the last reading: %+v", s)
+	}
+}
+
+func TestOpenTabIsReadAgainAfterAQuietMoment(t *testing.T) {
+	msgs := append(openTabMsgs(),
+		ev("evInventoryPutItem", 10, map[byte]any{0: int64(11), 2: guid(8)}),
+		ev("evInventoryDeleteItem", 11, map[byte]any{0: int64(10)}),
+		ev("evMove", 13, map[byte]any{}), // 2 s after the last change: still waiting
+	)
+	if got := hooked(msgs); len(got) != 1 {
+		t.Fatalf("read before the quiet moment: %d", len(got))
+	}
+	msgs = append(msgs, ev("evMove", 14, map[byte]any{}), ev("evDetachItemContainer", 15, map[byte]any{0: guid(9)}))
+	got := hooked(msgs)
+	if len(got) != 2 || len(got[1].Items) != 0 {
+		t.Fatalf("want one more reading, empty, got %+v", got)
+	}
+}
+
+func TestInventoryStateReplacesTheOpenTab(t *testing.T) {
+	msgs := append(openTabMsgs(),
+		ev("evInventoryState", 3, map[byte]any{0: []int64{0, 0, 11, 0}, 2: guid(9)}),
+		ev("evInventoryState", 3, map[byte]any{0: []int64{10}, 2: guid(7)}), // another container
+		ev("evDetachItemContainer", 4, map[byte]any{0: guid(9)}),
+	)
+	got := hooked(msgs)
+	if len(got) != 2 || len(got[1].Items) != 1 || got[1].Items[0].Slot != 2 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestClosedTabWithoutChangesIsNotSentAgain(t *testing.T) {
+	msgs := append(openTabMsgs(), ev("evDetachItemContainer", 9, map[byte]any{0: guid(9)}),
+		ev("evInventoryPutItem", 10, map[byte]any{0: int64(11), 2: guid(8)}))
+	if got := hooked(msgs); len(got) != 1 {
+		t.Fatalf("got %d readings", len(got))
+	}
+}

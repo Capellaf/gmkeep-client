@@ -2,14 +2,19 @@
 //
 // It follows evGuildVaultInfo (the tabs of a guild chest) and
 // evAttachItemContainer (the content of the tab being opened), with the items
-// coming from evNewEquipmentItem / evNewSimpleItem, linked by object id. The
-// personal bank (evBankVaultInfo) is ignored. Event codes change with every
+// coming from evNewEquipmentItem / evNewSimpleItem, linked by object id. While
+// a tab stays open, evInventoryPutItem / evInventoryDeleteItem /
+// evInventoryState and a new item event for an object already there (a split
+// stack) change it; the tab is read again after a quiet moment and when it
+// closes (evDetachItemContainer). The personal bank (evBankVaultInfo) is
+// ignored. Event codes change with every
 // patch, so messages are matched by name (docs/eventos-bau.md).
 package chest
 
 import (
 	"bytes"
 	"sort"
+	"time"
 
 	"github.com/Capellaf/gmkeep-client/internal/api"
 	"github.com/Capellaf/gmkeep-client/internal/items"
@@ -20,6 +25,10 @@ const guidLen = 16
 
 // valueScale is the factor of the estimated value the game sends (x10^4).
 const valueScale = 10_000
+
+// quiet is how long an open tab must go without changes before it is read
+// again, so moving a stack item by item sends one reading, not one per move.
+const quiet = 3 * time.Second
 
 // tabInfo is a tab announced by evGuildVaultInfo.
 type tabInfo struct {
@@ -36,10 +45,20 @@ type item struct {
 	hasVal  bool
 }
 
+// openTab is a guild tab attached right now, as the game shows it.
+type openTab struct {
+	guid      []byte
+	tab       tabInfo
+	slots     []int64   // object id per slot, 0 = empty
+	dirty     bool      // changed since the last reading
+	changedAt time.Time // time of the last change
+}
+
 // Reader is the chests reader.
 type Reader struct {
-	tabs      map[string]tabInfo // guild tab GUID -> where it is
-	items     map[int64]item     // item object id -> item
+	tabs      map[string]tabInfo  // guild tab GUID -> where it is
+	items     map[int64]item      // item object id -> item
+	open      map[string]*openTab // container GUID -> open guild tab
 	snapshots map[string]api.ChestSnapshot
 
 	// OnVault, when set, gets every guild chest header as soon as it is read.
@@ -55,6 +74,7 @@ func New() *Reader {
 	return &Reader{
 		tabs:      map[string]tabInfo{},
 		items:     map[int64]item{},
+		open:      map[string]*openTab{},
 		snapshots: map[string]api.ChestSnapshot{},
 	}
 }
@@ -64,6 +84,7 @@ func (*Reader) Mode() string { return api.ModeChests }
 
 // Handle receives one decoded message.
 func (r *Reader) Handle(m protocol.Message) {
+	r.flushQuiet(m.Time)
 	if m.Kind != protocol.Event {
 		return
 	}
@@ -74,7 +95,114 @@ func (r *Reader) Handle(m protocol.Message) {
 		r.newItem(m)
 	case "evAttachItemContainer":
 		r.attach(m)
+	case "evDetachItemContainer":
+		r.detach(m)
+	case "evInventoryPutItem":
+		r.putItem(m)
+	case "evInventoryDeleteItem":
+		r.deleteItem(m)
+	case "evInventoryState":
+		r.state(m)
 	}
+}
+
+// flushQuiet reads again the open tabs that changed and then stayed quiet.
+// The game sends messages all the time, so no timer is needed.
+func (r *Reader) flushQuiet(now time.Time) {
+	for _, o := range r.open {
+		if o.dirty && now.Sub(o.changedAt) >= quiet {
+			r.emit(o, o.changedAt)
+		}
+	}
+}
+
+// changed marks an open tab as changed at t.
+func (o *openTab) changed(t time.Time) {
+	o.dirty = true
+	o.changedAt = t
+}
+
+// detach closes a tab ([0] container GUID): a change not read yet is read now.
+func (r *Reader) detach(m protocol.Message) {
+	c, _ := m.Params[0].([]byte)
+	o, ok := r.open[string(c)]
+	if !ok {
+		return
+	}
+	if o.dirty {
+		r.emit(o, o.changedAt)
+	}
+	delete(r.open, string(c))
+}
+
+// putItem moves an object ([0]) to slot [1] (0 when absent) of container [2]:
+// into an open tab, or out of it when the container is another one.
+func (r *Reader) putItem(m protocol.Message) {
+	id, ok := asInt(m.Params[0])
+	if !ok {
+		return
+	}
+	c, _ := m.Params[2].([]byte)
+	slot, _ := asInt(m.Params[1])
+	for key, o := range r.open {
+		if key == string(c) {
+			continue
+		}
+		if o.remove(id) {
+			o.changed(m.Time)
+		}
+	}
+	o, ok := r.open[string(c)]
+	if !ok || slot < 0 || slot >= int64(len(o.slots)) {
+		return
+	}
+	o.remove(id)
+	o.slots[slot] = id
+	o.changed(m.Time)
+}
+
+// deleteItem takes an object ([0]) out of the open tabs: a stack merged into
+// another or an item that no longer exists.
+func (r *Reader) deleteItem(m protocol.Message) {
+	id, ok := asInt(m.Params[0])
+	if !ok {
+		return
+	}
+	for _, o := range r.open {
+		if o.remove(id) {
+			o.changed(m.Time)
+		}
+	}
+}
+
+// state replaces every slot of an open container: [0] slots, [2] container GUID.
+func (r *Reader) state(m protocol.Message) {
+	c, _ := m.Params[2].([]byte)
+	o, ok := r.open[string(c)]
+	if !ok {
+		return
+	}
+	slots, ok := slotIDs(m.Params[0])
+	if !ok {
+		return
+	}
+	if slots == nil {
+		slots = make([]int64, len(o.slots))
+	}
+	o.slots = slots
+	o.changed(m.Time)
+}
+
+// remove empties the slot of an object; false when the tab does not have it.
+func (o *openTab) remove(id int64) bool {
+	found := false
+	for i, v := range o.slots {
+		if v == id {
+			o.slots[i] = 0
+			found = true
+		}
+	}
+	return found
 }
 
 // guildVaultInfo remembers the tabs of a guild chest: [1] location, [2] tab
@@ -123,12 +251,23 @@ func (r *Reader) newItem(m protocol.Message) {
 	if q, ok := asInt(m.Params[7]); ok && q >= 1 && q <= 5 {
 		it.quality = int(q)
 	}
+	if old, ok := r.items[id]; ok && old != it {
+		for _, o := range r.open {
+			for _, v := range o.slots {
+				if v == id {
+					o.changed(m.Time)
+					break
+				}
+			}
+		}
+	}
 	r.items[id] = it
 }
 
 // attach turns the opening of a guild tab into a snapshot: [0] chest object
-// id, [2] tab GUID, [3] slots (object id per slot, 0 = empty). Opening the
-// same tab again replaces the earlier snapshot.
+// id, [1] container GUID, [2] tab GUID, [3] slots (object id per slot, 0 =
+// empty). Opening the same tab again replaces the earlier snapshot. The tab
+// stays open (and followed) until its container is detached.
 func (r *Reader) attach(m protocol.Message) {
 	guid, _ := m.Params[2].([]byte)
 	tab, ok := r.tabs[string(guid)]
@@ -139,16 +278,29 @@ func (r *Reader) attach(m protocol.Message) {
 	if !ok {
 		return
 	}
+	o := &openTab{guid: guid, tab: tab, slots: append([]int64(nil), slots...)}
+	if slots == nil { // an empty tab: its size comes as the length of the zeroed bytes
+		b, _ := m.Params[3].([]byte)
+		o.slots = make([]int64, len(b))
+	}
+	if c, ok := m.Params[1].([]byte); ok && len(c) > 0 {
+		r.open[string(c)] = o
+	}
+	r.emit(o, m.Time)
+}
 
+// emit reads an open tab as it is now and sends it as read at t.
+func (r *Reader) emit(o *openTab, t time.Time) {
+	o.dirty = false
 	snap := api.ChestSnapshot{
-		ReadAt:    m.Time.UTC(),
-		Location:  tab.location,
-		TabName:   tab.name,
-		GameTabID: guidString(guid),
+		ReadAt:    t.UTC(),
+		Location:  o.tab.location,
+		TabName:   o.tab.name,
+		GameTabID: guidString(o.guid),
 		Items:     []api.ChestItem{},
 	}
 	var total int64 // x10^4, divided once at the end
-	for slot, objID := range slots {
+	for slot, objID := range o.slots {
 		if objID == 0 {
 			continue
 		}
@@ -174,7 +326,7 @@ func (r *Reader) attach(m protocol.Message) {
 		snap.Items = append(snap.Items, ci)
 	}
 	snap.TotalValue = total / valueScale
-	r.snapshots[tab.location+"|"+snap.GameTabID] = snap
+	r.snapshots[o.tab.location+"|"+snap.GameTabID] = snap
 	if r.OnTab != nil {
 		r.OnTab(snap)
 	}

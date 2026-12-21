@@ -7,6 +7,11 @@ senão patch), faz o commit na `main` e usa o texto das três seções como nota
 língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
 frases que o jogador entenda sem saber como o cliente funciona.
 
+## 0.15.1
+
+- Correção: a leitura do baú da guild acompanha o que entra e sai da aba enquanto ela está aberta; antes valia só o
+  que havia na aba ao abrir.
+
 ## 0.15.0
 
 - O cliente manda as habilidades (Q, W, E, R, D e F) de quem morre na luta, para o GMKeep mostrar na morte do

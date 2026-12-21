@@ -3,6 +3,11 @@
 The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. New notes go in a `## Unreleased` section at the top, which
 the release workflow renames to the version (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
 
+## 0.15.1
+
+- Fix: the guild chest reading now follows what goes in and out of a tab while it is open; before, only what was in
+  the tab when it opened counted.
+
 ## 0.15.0
 
 - The client sends the abilities (Q, W, E, R, D and F) of whoever dies in the fight, so GMKeep shows them on the
