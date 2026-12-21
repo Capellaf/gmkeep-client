@@ -4,6 +4,11 @@ Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. Las notas nueva
 arriba, que el workflow de release renombra a la versión (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0
 solo están en portugués.
 
+## 0.16.0
+
+- El cliente le indica a GMKeep en qué servidor de Albion estás; una lectura de un servidor distinto al del gremio se descarta con un aviso.
+- El vigía ahora se llama lectura automática, como en el sitio.
+
 ## 0.15.1
 
 - Corrección: la lectura del cofre del gremio sigue lo que entra y sale de la pestaña mientras está abierta; antes

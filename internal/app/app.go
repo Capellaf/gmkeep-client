@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Capellaf/gmkeep-client/internal/aodp"
 	"github.com/Capellaf/gmkeep-client/internal/api"
 	"github.com/Capellaf/gmkeep-client/internal/capture"
 	"github.com/Capellaf/gmkeep-client/internal/protocol"
@@ -388,6 +389,7 @@ func sharedCapture() session.StartCapture {
 		}
 		_, err := capture.OpenRawSocket(protocol.GamePort, func() capture.Handler {
 			return func(ts time.Time, from string, payload []byte) {
+				api.SetAlbionServer(aodp.Region(from))
 				if h := current.Load(); h != nil {
 					(*h)(ts, from, payload)
 				}
@@ -510,6 +512,8 @@ func userMessage(err error) string {
 		return i18n.T("errToken")
 	case api.HasCode(err, api.CodeSessionClosed):
 		return i18n.T("errClosed")
+	case api.HasCode(err, api.CodeWrongServer):
+		return i18n.T("errWrongServer")
 	case api.IsRefused(err):
 		return i18n.T("errRefused")
 	case errors.Is(err, errNeedAdmin):

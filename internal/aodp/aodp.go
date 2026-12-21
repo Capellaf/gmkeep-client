@@ -83,6 +83,21 @@ func Server(ip string) (int, string) {
 	return 0, ""
 }
 
+// Region returns the GMKeep name of the realm of a game server IP (the
+// X-Albion-Server header, GMKeep ADR 0262): americas, asia or europe; "" when
+// the IP is not one of the Albion realms.
+func Region(ip string) string {
+	switch id, _ := Server(ip); id {
+	case 1:
+		return "americas"
+	case 2:
+		return "asia"
+	case 3:
+		return "europe"
+	}
+	return ""
+}
+
 // Pow is the challenge of the ingest server.
 type Pow struct {
 	Key    string `json:"key"`

@@ -77,3 +77,16 @@ func TestSendOrdersPostsWithTheProof(t *testing.T) {
 		t.Fatal("seller name sent")
 	}
 }
+
+func TestRegionNamesTheRealm(t *testing.T) {
+	for ip, want := range map[string]string{
+		"5.188.125.10":   "americas",
+		"5.45.187.20":    "asia",
+		"193.169.238.30": "europe",
+		"10.0.0.1":       "",
+	} {
+		if got := Region(ip); got != want {
+			t.Errorf("Region(%s) = %q, want %q", ip, got, want)
+		}
+	}
+}

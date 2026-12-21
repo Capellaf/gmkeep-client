@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,7 +31,29 @@ const (
 	CodeSessionNotFound    = "session_not_found"
 	CodeSessionOtherDevice = "session_other_device"
 	CodeTooLarge           = "too_large"
+	// CodeWrongServer: the reading came from another Albion server than the
+	// guild's or the player's (GMKeep ADR 0262 §3); sending it again never helps.
+	CodeWrongServer = "wrong_server"
 )
+
+// ServerHeader carries the Albion server the game is connected to.
+const ServerHeader = "X-Albion-Server"
+
+var albionServer atomic.Value // string: the realm of the last game packet
+
+// SetAlbionServer remembers the Albion server of the game (americas, asia or
+// europe), sent on every call to GMKeep; "" is ignored.
+func SetAlbionServer(server string) {
+	if server != "" && server != AlbionServer() {
+		albionServer.Store(server)
+	}
+}
+
+// AlbionServer is the last server seen by the capture; "" before any packet.
+func AlbionServer() string {
+	s, _ := albionServer.Load().(string)
+	return s
+}
 
 // refusedCodes are answers to an import that sending the same batch again
 // will never change: the server refused this reading for good.
@@ -40,6 +63,7 @@ var refusedCodes = map[string]bool{
 	CodeSessionClosed:      true,
 	CodeSessionNotFound:    true,
 	CodeSessionOtherDevice: true,
+	CodeWrongServer:        true,
 }
 
 // Error is a non-2xx answer from the API.
@@ -419,6 +443,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, headers 
 	req.Header.Set("User-Agent", "gmkeep-client/"+c.ClientVersion)
 	if c.Lang != "" {
 		req.Header.Set("Accept-Language", c.Lang)
+	}
+	if s := AlbionServer(); s != "" {
+		req.Header.Set(ServerHeader, s)
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
