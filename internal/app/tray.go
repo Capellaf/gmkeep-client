@@ -17,7 +17,7 @@ import (
 // runs at logon as gmkeep://tray (runKey): a tray icon with "Sair", no admin
 // and no pairing prompt. It looks for a newer public release a minute after
 // logon and then every hour; a new one is downloaded into the client's
-// folder, checked against the release's checksums.txt and opened, and it
+// folder, checked against the release's checksums.txt and signature and opened, and it
 // installs itself over the old copy (Install) and carries on in the tray.
 // The tray tells the player both steps (GMKeep v0.27.1): "atualizando para X"
 // before it switches, and "atualizado para X" once the new one is up.

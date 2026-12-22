@@ -28,8 +28,8 @@ administrador. "Sair" no ícone fecha até o próximo logon; para não abrir mai
 Aplicativos › Inicialização.
 
 **Versão nova:** a partir da 0.7.0, o cliente se atualiza sozinho. Ele procura a versão nova um minuto depois do logon e
-a cada 6 horas, baixa o `.exe` da última versão para a própria pasta, confere o SHA-256 com o `checksums.txt` dela e se
-instala, mantendo o PC conectado. Também dá para
+a cada hora, baixa o `.exe` da última versão para a própria pasta, confere o SHA-256 com o `checksums.txt` dela e a
+assinatura (`.exe.sig`, Ed25519, com a chave pública que já vem no cliente) e se instala, mantendo o PC conectado. Também dá para
 baixar e abrir o arquivo uma vez: ele substitui a versão instalada. Abrir um arquivo mais antigo que a versão
 instalada não a substitui.
 

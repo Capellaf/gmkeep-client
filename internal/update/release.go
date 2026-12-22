@@ -18,7 +18,7 @@ import (
 
 // Self-update (GMKeep v0.23.6): the client downloads the new .exe of the
 // public release itself, checks it against the checksums.txt of the same
-// release and installs it. Only files inside the client's own folder are
+// release and the release signature (sign.go) and installs it. Only files inside the client's own folder are
 // written or removed (ADR 0120 of GMKeep).
 
 // LatestReleaseURL is the GitHub API answer for the newest public release.
@@ -33,6 +33,7 @@ type Release struct {
 	ExeName      string
 	ExeURL       string
 	ChecksumsURL string
+	SigURL       string // "" while the release is not signed
 }
 
 // ErrNoAsset means the release has no .exe or no checksums.txt for its version.
@@ -67,6 +68,8 @@ func Latest(ctx context.Context, hc *http.Client, url string) (*Release, error) 
 			r.ExeURL = a.URL
 		case "checksums.txt":
 			r.ChecksumsURL = a.URL
+		case r.ExeName + SigSuffix:
+			r.SigURL = a.URL
 		}
 	}
 	if r.ExeURL == "" || r.ChecksumsURL == "" {
@@ -76,8 +79,16 @@ func Latest(ctx context.Context, hc *http.Client, url string) (*Release, error) 
 }
 
 // Download saves the release .exe in dir and returns its path. The file is
-// kept only when its SHA-256 matches the release's checksums.txt.
+// kept only when its SHA-256 matches the release's checksums.txt and an
+// accepted key signed it as this version.
 func Download(ctx context.Context, hc *http.Client, r *Release, dir string) (string, error) {
+	if r.SigURL == "" {
+		return "", ErrNotSigned
+	}
+	sig, err := get(ctx, hc, r.SigURL, 1<<10)
+	if err != nil {
+		return "", err
+	}
 	sums, err := get(ctx, hc, r.ChecksumsURL, 64<<10)
 	if err != nil {
 		return "", err
@@ -93,6 +104,9 @@ func Download(ctx context.Context, hc *http.Client, r *Release, dir string) (str
 	got := sha256.Sum256(exe)
 	if hex.EncodeToString(got[:]) != want {
 		return "", fmt.Errorf("checksum mismatch for %s", r.ExeName)
+	}
+	if err := Verify(r.Version, exe, sig); err != nil {
+		return "", fmt.Errorf("%s: %w", r.ExeName, err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err

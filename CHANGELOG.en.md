@@ -3,6 +3,11 @@
 The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. New notes go in a `## Unreleased` section at the top, which
 the release workflow renames to the version (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
 
+## 0.17.0
+
+- The automatic update only installs versions signed by GMKeep: a file swapped on GitHub is refused.
+- Fix: the client only connects to GMKeep over a secure connection (https).
+
 ## 0.16.0
 
 - The client tells GMKeep which Albion server you are on; a reading from a server other than the guild's is discarded with a notice.

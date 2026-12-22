@@ -4,6 +4,11 @@ Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. Las notas nueva
 arriba, que el workflow de release renombra a la versión (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0
 solo están en portugués.
 
+## 0.17.0
+
+- La actualización automática solo instala versiones firmadas por GMKeep: un archivo cambiado en GitHub se rechaza.
+- Corrección: el cliente solo se conecta a GMKeep por conexión segura (https).
+
 ## 0.16.0
 
 - El cliente le indica a GMKeep en qué servidor de Albion estás; una lectura de un servidor distinto al del gremio se descarta con un aviso.

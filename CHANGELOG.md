@@ -7,6 +7,11 @@ senão patch), faz o commit na `main` e usa o texto das três seções como nota
 língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
 frases que o jogador entenda sem saber como o cliente funciona.
 
+## 0.17.0
+
+- A atualização automática só instala versão assinada pelo GMKeep: um arquivo trocado no GitHub é recusado.
+- Correção: o cliente só se conecta ao GMKeep por conexão segura (https).
+
 ## 0.16.0
 
 - O cliente informa ao GMKeep em qual servidor do Albion você está; leitura de outro servidor que não o da guild é descartada com um aviso.

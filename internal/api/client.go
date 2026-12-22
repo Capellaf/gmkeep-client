@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -101,7 +102,7 @@ func IsRetryable(err error) bool {
 		return false
 	}
 	var up *UpgradeError
-	if errors.As(err, &up) {
+	if errors.As(err, &up) || errors.Is(err, ErrInsecureURL) {
 		return false
 	}
 	var apiErr *Error
@@ -417,6 +418,22 @@ func sessionPath(id, action string) string {
 	return "/sessions/" + url.PathEscape(id) + "/" + action
 }
 
+// ErrInsecureURL means the GMKeep address is not https: the device token would
+// travel in the clear.
+var ErrInsecureURL = errors.New("the GMKeep address must use https")
+
+// secureURL accepts https anywhere and http only on this same PC (development).
+func secureURL(u *url.URL) error {
+	if u.Scheme == "https" {
+		return nil
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); u.Scheme == "http" && (host == "localhost" || ip != nil && ip.IsLoopback()) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s://%s", ErrInsecureURL, u.Scheme, u.Host)
+}
+
 // do sends one request. body is JSON-encoded unless it is already []byte.
 func (c *Client) do(ctx context.Context, method, path string, body any, headers map[string]string, out any) error {
 	var rd io.Reader
@@ -433,6 +450,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, headers 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+"/api/client/v1"+path, rd)
 	if err != nil {
+		return err
+	}
+	if err := secureURL(req.URL); err != nil {
 		return err
 	}
 	if body != nil {
@@ -457,7 +477,21 @@ func (c *Client) do(ctx context.Context, method, path string, body any, headers 
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
-	res, err := httpClient.Do(req)
+	// Go keeps the token on a redirect to the same host, even from https to http.
+	guarded := *httpClient
+	guarded.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if err := secureURL(next.URL); err != nil {
+			return err
+		}
+		if httpClient.CheckRedirect != nil {
+			return httpClient.CheckRedirect(next, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	res, err := guarded.Do(req)
 	if err != nil {
 		return err
 	}

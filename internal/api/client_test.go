@@ -153,3 +153,23 @@ func TestVersionSendsLanguageAndReadsNotes(t *testing.T) {
 		t.Fatalf("info = %+v, err = %v", info, err)
 	}
 }
+
+func TestTokenOnlyGoesOverHTTPS(t *testing.T) {
+	for _, base := range []string{"http://app.gmkeep.com", "http://localhost.evil.test", "ftp://app.gmkeep.com", "app.gmkeep.com"} {
+		_, err := NewClient(base, "t1", "1.0.0").Version(context.Background())
+		if !errors.Is(err, ErrInsecureURL) || IsRetryable(err) {
+			t.Errorf("%s: err = %v (retryable %v)", base, err, IsRetryable(err))
+		}
+	}
+}
+
+func TestRedirectToHTTPIsRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://app.gmkeep.com/", http.StatusFound)
+	}))
+	defer srv.Close()
+	_, err := NewClient(srv.URL, "t1", "1.0.0").Version(context.Background())
+	if !errors.Is(err, ErrInsecureURL) {
+		t.Fatalf("err = %v, want ErrInsecureURL", err)
+	}
+}
