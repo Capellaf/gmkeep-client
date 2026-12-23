@@ -3,6 +3,11 @@
 The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. New notes go in a `## Unreleased` section at the top, which
 the release workflow renames to the version (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
 
+## 0.17.1
+
+- Fix: automatic reading opens from a protected Windows folder that other programs on the PC cannot change.
+- Fix: the icon next to the clock also shows when automatic reading opens before the Windows taskbar.
+
 ## 0.17.0
 
 - The automatic update only installs versions signed by GMKeep: a file swapped on GitHub is refused.

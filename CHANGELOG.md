@@ -7,6 +7,11 @@ senão patch), faz o commit na `main` e usa o texto das três seções como nota
 língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
 frases que o jogador entenda sem saber como o cliente funciona.
 
+## 0.17.1
+
+- Correção: a leitura automática abre de uma pasta protegida do Windows, que outros programas do PC não conseguem alterar.
+- Correção: o ícone ao lado do relógio aparece também quando a leitura automática abre antes da barra de tarefas do Windows.
+
 ## 0.17.0
 
 - A atualização automática só instala versão assinada pelo GMKeep: um arquivo trocado no GitHub é recusado.

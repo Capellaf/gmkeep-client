@@ -33,6 +33,10 @@ assinatura (`.exe.sig`, Ed25519, com a chave pública que já vem no cliente) e 
 baixar e abrir o arquivo uma vez: ele substitui a versão instalada. Abrir um arquivo mais antigo que a versão
 instalada não a substitui.
 
+**Leitura automática:** quem liga essa opção ganha uma tarefa do Windows, "GMKeep Leitura automatica", que abre no logon
+uma cópia do cliente em `Arquivos de Programas\GMKeep`. "Parar leitura" no ícone da bandeja apaga a tarefa; a pasta pode
+ser apagada depois.
+
 Cada leitura pede permissão de administrador, porque a captura usa o socket nativo do Windows. Não precisa instalar
 Npcap nem outro programa.
 

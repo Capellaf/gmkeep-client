@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os/user"
-	"path/filepath"
 	"runtime"
 
 	"github.com/go-ole/go-ole"
@@ -13,10 +12,14 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// watchTask is the Windows scheduled task that opens the guild watch at logon.
+// watchTask is the Windows scheduled task that opens the guild watch at logon,
+// from the protected copy (protected.go). oldWatchTask is the one of the
+// clients up to 0.17.0, which opened the copy in %LOCALAPPDATA% as
+// administrator: it is removed as soon as the new one exists.
 const (
-	watchTask  = `GMKeep Vigia`
-	watchMutex = `Local\GMKeepClientWatch`
+	watchTask    = `GMKeep Leitura automatica`
+	oldWatchTask = `GMKeep Vigia`
+	watchMutex   = `Local\GMKeepClientWatch`
 )
 
 // taskTreeKey is where Windows lists the scheduled tasks by name.
@@ -27,30 +30,55 @@ const taskTreeKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskC
 // goes through the Task Scheduler API and only when the task is missing:
 // running schtasks.exe /Create /RL HIGHEST for a program in AppData at every
 // start made Windows Defender remove it as a trojan (18/12/2026). The task
-// always runs the installed path, so an existing one needs no change.
+// always runs the protected copy, so an existing one needs no change.
 func enableWatchTask(exe string) error {
-	if watchTaskExists() {
+	missing, old := !taskExists(watchTask), taskExists(oldWatchTask)
+	if !missing && !old {
 		return nil
 	}
 	return withTaskFolder(func(svc, folder *ole.IDispatch) error {
-		return registerWatchTask(svc, folder, exe)
+		if missing {
+			if err := registerWatchTask(svc, folder, exe); err != nil {
+				return err
+			}
+		}
+		if old {
+			return deleteTask(folder, oldWatchTask)
+		}
+		return nil
 	})
 }
 
-// disableWatchTask removes the logon task.
+// disableWatchTask removes the logon task, the old one too.
 func disableWatchTask() error {
-	if !watchTaskExists() {
+	var names []string
+	for _, name := range []string{watchTask, oldWatchTask} {
+		if taskExists(name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
 		return nil
 	}
 	return withTaskFolder(func(_, folder *ole.IDispatch) error {
-		_, err := oleutil.CallMethod(folder, "DeleteTask", watchTask, 0)
-		return err
+		var errs []error
+		for _, name := range names {
+			errs = append(errs, deleteTask(folder, name))
+		}
+		return errors.Join(errs...)
 	})
 }
 
-// watchTaskExists reads the task list in the registry.
-func watchTaskExists() bool {
-	k, err := registry.OpenKey(registry.LOCAL_MACHINE, taskTreeKey+watchTask, registry.QUERY_VALUE)
+func deleteTask(folder *ole.IDispatch, name string) error {
+	if _, err := oleutil.CallMethod(folder, "DeleteTask", name, 0); err != nil {
+		return fmt.Errorf("task scheduler delete %s: %w", name, oleDetail(err))
+	}
+	return nil
+}
+
+// taskExists reads the task list in the registry.
+func taskExists(name string) bool {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, taskTreeKey+name, registry.QUERY_VALUE)
 	if err != nil {
 		return false
 	}
@@ -208,11 +236,6 @@ func putAll(d *ole.IDispatch, kv ...any) error {
 		}
 	}
 	return nil
-}
-
-// installedExe is the installed copy of the client, which the task runs.
-func installedExe(dir string) (string, error) {
-	return filepath.Join(dir, ExeName), nil
 }
 
 // acquireWatch takes a per-user named mutex so only one watch runs; readings

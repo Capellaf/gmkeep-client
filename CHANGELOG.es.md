@@ -4,6 +4,11 @@ Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. Las notas nueva
 arriba, que el workflow de release renombra a la versión (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0
 solo están en portugués.
 
+## 0.17.1
+
+- Corrección: la lectura automática se abre desde una carpeta protegida de Windows que otros programas del PC no pueden modificar.
+- Corrección: el icono junto al reloj también aparece cuando la lectura automática se abre antes que la barra de tareas de Windows.
+
 ## 0.17.0
 
 - La actualización automática solo instala versiones firmadas por GMKeep: un archivo cambiado en GitHub se rechaza.

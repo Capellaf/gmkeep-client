@@ -107,6 +107,9 @@ func (a *App) run(ctx context.Context) error {
 	var inst Installed
 	if exe, err := os.Executable(); err != nil {
 		a.log.Warn("executable path", "err", err)
+	} else if runsProtected(exe) {
+		// The guild watch's copy, as administrator: it writes no program to the user's folder (ADR 0279).
+		a.log.Info("protected copy", "path", exe)
 	} else if inst, err = Install(exe, a.dir, a.opts.Version, UserRegistry{}); err != nil {
 		a.log.Warn("install", "err", err)
 	} else {

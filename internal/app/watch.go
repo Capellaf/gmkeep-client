@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,11 +33,12 @@ var (
 	// watchVersionEvery: how often a running watch looks at the installed
 	// version. The tray updates the installed copy, but the watch, started
 	// elevated at logon, would keep running the old code until the next logon
-	// (GMKeep v0.27.1): it restarts itself on the new one instead.
+	// (GMKeep v0.27.1): it updates its own protected copy and restarts on it.
 	watchVersionEvery = 10 * time.Minute
 )
 
-// newerInstalled is the installed version when it is newer than running.
+// newerInstalled is the installed version when it is newer than running. The
+// file is the user's, so it only says when to look for a release.
 func newerInstalled(dir, running string) (string, bool) {
 	v := readVersion(dir)
 	if v == "" || !update.Newer(v, running) {
@@ -134,9 +137,7 @@ func (a *App) watch(ctx context.Context, client *api.Client) error {
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(held) }
 	defer release()
-	if exe, err := installedExe(a.dir); err != nil {
-		a.log.Warn("guild watch: no installed client", "err", err)
-	} else if err := enableWatchTask(exe); err != nil {
+	if err := a.protectWatch(); err != nil {
 		a.log.Warn("guild watch: logon task not created", "err", err)
 	}
 	stop, stopOnce := stopChan()
@@ -172,7 +173,8 @@ func (a *App) watch(ctx context.Context, client *api.Client) error {
 			tray.Notify("GMKeep", i18n.T("notifyRelog"))
 		}
 	}
-	var restartTo atomic.Value // the newer installed version, once seen
+	var restartTo atomic.Value // the version the protected copy was updated to
+	var protectedExe string    // set before restartTo
 	go func() {
 		tick := time.NewTicker(watchVersionEvery)
 		defer tick.Stop()
@@ -184,11 +186,23 @@ func (a *App) watch(ctx context.Context, client *api.Client) error {
 				return
 			case <-tick.C:
 			}
-			if v, newer := newerInstalled(a.dir, a.opts.Version); newer {
-				restartTo.Store(v)
-				stopOnce()
-				return
+			if _, newer := newerInstalled(a.dir, a.opts.Version); !newer {
+				continue
 			}
+			c, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			exe, v, err := updateProtected(c, a.opts.Version)
+			cancel()
+			if err != nil {
+				a.log.Warn("guild watch: not updated", "err", err)
+				continue
+			}
+			if v == "" {
+				continue
+			}
+			protectedExe = exe
+			restartTo.Store(v)
+			stopOnce()
+			return
 		}
 	}()
 	err = watchLoop(ctx, a.log, subscribe, client, stop, time.Now, relog)
@@ -199,12 +213,8 @@ func (a *App) watch(ctx context.Context, client *api.Client) error {
 			time.Sleep(notifyLinger)
 		}
 		release()
-		exe, ierr := installedExe(a.dir)
-		if ierr == nil {
-			ierr = startDetached(exe, Scheme+"://watch/")
-		}
-		if ierr != nil {
-			a.log.Warn("guild watch: not restarted", "err", ierr)
+		if err := startDetached(protectedExe, Scheme+"://watch/"); err != nil {
+			a.log.Warn("guild watch: not restarted", "err", err)
 		}
 		return nil
 	}
@@ -216,6 +226,21 @@ func (a *App) watch(ctx context.Context, client *api.Client) error {
 		a.log.Info("guild watch turned off")
 	}
 	return a.handleAuth(err)
+}
+
+// protectWatch makes the protected copy and the logon task that opens it, and
+// removes what an update left in the protected folder.
+func (a *App) protectWatch() error {
+	running, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe, err := installProtected(running, a.opts.Version)
+	if err != nil {
+		return err
+	}
+	CleanLeftovers(filepath.Dir(exe), running)
+	return enableWatchTask(exe)
 }
 
 // featuresEvery: how often the watch asks the app which passive sends are on.

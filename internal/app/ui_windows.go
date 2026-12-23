@@ -1,11 +1,12 @@
 package app
 
 import (
-	"errors"
 	"github.com/Capellaf/gmkeep-client/internal/i18n"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -66,6 +67,7 @@ const (
 	ninBalloonUserClick = 0x0405
 	wmSetTip            = wmApp + 2
 	wmNotify            = wmApp + 3
+	wmAddIcon           = wmApp + 4
 
 	wsCaption   = 0x00C00000
 	wsSysMenu   = 0x00080000
@@ -341,7 +343,46 @@ type winTray struct {
 	infoTitle string
 	info      string
 	infoURL   string // opened when the balloon is clicked; "" for none
+	added     atomic.Bool
 	done      chan struct{}
+}
+
+// trayRetryEvery: how often a missing tray icon is tried again. The logon task
+// of the guild watch can start before the Windows taskbar exists.
+const trayRetryEvery = 2 * time.Second
+
+// add puts the icon in the taskbar and shows the notification that waited for
+// it. Shell_NotifyIcon can time out after adding the icon: a modify that works
+// means it is there. Runs on the window's thread.
+func (t *winTray) add() bool {
+	if t.added.Load() {
+		return true
+	}
+	if !t.notify(nimAdd) && !t.notify(nimModify) {
+		return false
+	}
+	t.added.Store(true)
+	t.mu.Lock()
+	pending := t.info != ""
+	t.mu.Unlock()
+	if pending {
+		t.balloon()
+	}
+	return true
+}
+
+// retryAdd asks the window to add the icon until it is there or the tray closes.
+func (t *winTray) retryAdd() {
+	tick := time.NewTicker(trayRetryEvery)
+	defer tick.Stop()
+	for !t.added.Load() {
+		select {
+		case <-t.done:
+			return
+		case <-tick.C:
+			procPostMessage.Call(t.hwnd, wmAddIcon, 0, 0)
+		}
+	}
 }
 
 // StartTray shows the tray icon of a reading on its own UI thread.
@@ -393,7 +434,12 @@ func startTray(tip, label string, onStop func()) (Tray, error) {
 				t.notify(nimModify)
 				return 0, true
 			case wmNotify:
-				t.balloon()
+				if t.added.Load() {
+					t.balloon()
+				}
+				return 0, true
+			case wmAddIcon:
+				t.add()
 				return 0, true
 			case wmClose:
 				t.notify(nimDelete)
@@ -406,11 +452,8 @@ func startTray(tip, label string, onStop func()) (Tray, error) {
 			}
 			return 0, false
 		}))
-		if !t.notify(nimAdd) {
-			procDestroyWindow.Call(hwnd)
-			ready <- errors.New("tray icon not added")
-			messageLoop(0)
-			return
+		if !t.add() {
+			go t.retryAdd()
 		}
 		ready <- nil
 		messageLoop(0)
