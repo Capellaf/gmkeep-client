@@ -4,6 +4,12 @@ Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. Las notas nueva
 arriba, que el workflow de release renombra a la versión (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0
 solo están en portugués.
 
+## 0.18.0
+
+- Durante la lectura, el cliente ya no envía loot, muertes ni conteos: todo va junto cuando la lectura termina.
+- El cliente informa quién está en tu grupo durante la pelea, para que GMKeep analice cada engage del grupo del caller.
+- Las lecturas de ZvZ recientes, con la captura aún en el PC, se reenvían una vez con esa información.
+
 ## 0.17.1
 
 - Corrección: la lectura automática se abre desde una carpeta protegida de Windows que otros programas del PC no pueden modificar.

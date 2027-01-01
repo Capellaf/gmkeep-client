@@ -169,46 +169,20 @@ func (c *Client) Pair(ctx context.Context, code, deviceName string) (*PairRespon
 
 // HeartbeatResponse is the answer to Heartbeat. Stop is true when the user
 // stopped the reading in the app; Cancel too when they cancelled it, and the
-// client then drops what it read instead of sending it. From app 0.18.0 on
-// (ADR 0122) NextIn says in how many seconds to beat again (0 = an older app)
-// and Live whether this reading may send what it saw (the guild's 10 live
-// slots).
+// client then drops what it read instead of sending it. NextIn says in how many
+// seconds to beat again (0 = the app did not say).
 type HeartbeatResponse struct {
 	Stop   bool `json:"stop"`
 	Cancel bool `json:"cancel,omitempty"`
 	NextIn int  `json:"next_in,omitempty"`
-	Live   bool `json:"live,omitempty"`
 }
 
-// LiveDelta is what a live reading saw since its last acknowledged send
-// (ADR 0122 §1): the new loots and deaths and the meter as it is now (a
-// snapshot, so sending it again never adds up). Seq grows with every send; the
-// app keeps each seq once. Chests never go in a delta.
-type LiveDelta struct {
-	Seq    int         `json:"seq"`
-	Meter  *Meter      `json:"meter,omitempty"`
-	Loot   []LootEvent `json:"loot"`
-	Deaths []Death     `json:"deaths"`
-}
-
-// Counters say how much a ZvZ reading has seen so far; the app shows them
-// while the data stays on the PC.
-type Counters struct {
-	LootSeen     int `json:"loot_seen"`
-	DeathsSeen   int `json:"deaths_seen"`
-	MeterPlayers int `json:"meter_players"`
-}
-
-// Heartbeat tells the app the session is still reading. counters is nil when
-// the session has nothing to count; delta is nil when there is nothing new to
-// send or the app did not ask for it.
-func (c *Client) Heartbeat(ctx context.Context, sessionID string, counters *Counters, delta *LiveDelta) (*HeartbeatResponse, error) {
+// Heartbeat tells the app the session is still reading. It carries nothing of
+// what was read: that goes only in Import, after the reading stops (GMKeep ADR
+// 0293).
+func (c *Client) Heartbeat(ctx context.Context, sessionID string) (*HeartbeatResponse, error) {
 	var out HeartbeatResponse
-	body := struct {
-		Counters *Counters  `json:"counters,omitempty"`
-		Delta    *LiveDelta `json:"delta,omitempty"`
-	}{counters, delta}
-	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "heartbeat"), body, nil, &out); err != nil {
+	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "heartbeat"), struct{}{}, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

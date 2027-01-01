@@ -40,15 +40,6 @@ type Batch struct {
 	// ImportHash identifies the batch content; the server ignores a repeated
 	// import with the same hash. Set it with Seal.
 	ImportHash string `json:"import_hash"`
-	// Preview is a batch built for the live heartbeat: the meter goes without
-	// its hits. Never sent.
-	Preview bool `json:"-"`
-	// EffectsFrom is, in a preview, the first effect hit to send (the ones
-	// before went in earlier deltas, ADR 0154 §8); below zero, none.
-	EffectsFrom int `json:"-"`
-	// EffectsUpTo is where the effect hits of a preview end: the next delta
-	// starts there once this one is acknowledged.
-	EffectsUpTo int `json:"-"`
 }
 
 // ChestSnapshot is one guild chest tab as read in the game (chest_snapshot).
@@ -84,6 +75,9 @@ type Meter struct {
 	Presence *MeterPresence `json:"presence,omitempty"`
 	// Casts are the casts of players: start, done and cancelled (0.11.0, ADR 0218 §7).
 	Casts *MeterCasts `json:"casts,omitempty"`
+	// Party is when each player was in this reader's party, in the same
+	// columns as Presence (GMKeep ADR 0328).
+	Party *MeterPresence `json:"party,omitempty"`
 }
 
 // MeterCasts are the casts of players in columns sorted by time: Who indexes

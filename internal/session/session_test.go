@@ -34,7 +34,7 @@ type fakeServer struct {
 	importCalls  int
 	imports      map[string]api.Batch
 	next         *api.Next
-	counters     []*api.Counters
+	beatBodies   []string
 	lives        []map[string]any
 	failLives    int
 }
@@ -58,11 +58,8 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/heartbeat"):
 		f.beats++
-		var body struct {
-			Counters *api.Counters `json:"counters"`
-		}
-		json.NewDecoder(r.Body).Decode(&body)
-		f.counters = append(f.counters, body.Counters)
+		body, _ := io.ReadAll(r.Body)
+		f.beatBodies = append(f.beatBodies, strings.TrimSpace(string(body)))
 		json.NewEncoder(w).Encode(map[string]bool{"stop": f.stopOnBeat || f.cancelOnBeat, "cancel": f.cancelOnBeat})
 	case strings.HasSuffix(r.URL.Path, "/live"):
 		if f.failLives > 0 {

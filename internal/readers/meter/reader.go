@@ -35,6 +35,13 @@ const (
 	evCastCancel    = 16
 	evCastSpell     = 19
 	evRegenHealth   = 91 // evRegenerationHealthChanged
+
+	evPartyJoined       = 230
+	evPartyDisbanded    = 231
+	evPartyPlayerJoined = 232
+	evPartyPlayerLeft   = 234
+	evPartyInCluster    = 242 // evPartyOnClusterPartyJoined
+	evPartySetRoleFlag  = 243
 )
 
 // Cast kinds sent in meter.casts (0.11.0, ADR 0218 §7).
@@ -167,6 +174,8 @@ type Reader struct {
 	clockServer int64
 	clockLocal  time.Time
 	clockOK     bool
+
+	party party
 }
 
 // effectRec is one effect hit: at is the estimated server time in ms.
@@ -191,6 +200,7 @@ func New() *Reader {
 		inRange:   map[int64]time.Time{},
 		maxHP:     map[int64]float64{},
 		maxByName: map[string]float64{},
+		party:     newParty(),
 	}
 }
 
@@ -206,6 +216,7 @@ func (r *Reader) Handle(m protocol.Message) {
 	if m.Time.After(r.last) {
 		r.last = m.Time
 	}
+	r.party.handle(m)
 	switch {
 	case m.Kind == protocol.Response && m.Code == opJoin:
 		var mine *totals
@@ -601,13 +612,8 @@ func (r *Reader) player(p player) *totals {
 	return t
 }
 
-// liveMaxEffects caps the effect hits of one live delta (the app takes up to
-// 256 KB); the rest goes in the next one.
-const liveMaxEffects = 5000
-
-// Contribute adds the meter part to the batch: the totals and, except in a
-// preview (the live heartbeat), every hit with a named side (ADR 0148 §1). A
-// preview carries the effect hits from b.EffectsFrom on (ADR 0154 §8).
+// Contribute adds the meter part to the batch: the totals and
+// every hit with a named side (ADR 0148 §1).
 func (r *Reader) Contribute(b *api.Batch) {
 	m := &api.Meter{Players: []api.MeterPlayer{}}
 	for name, t := range r.totals {
@@ -622,14 +628,11 @@ func (r *Reader) Contribute(b *api.Batch) {
 		})
 	}
 	sort.Slice(m.Players, func(i, j int) bool { return m.Players[i].Name < m.Players[j].Name })
-	if !b.Preview {
-		m.Hits = r.hitColumns(m.Players)
-		m.Effects, _ = r.effectColumns(m.Players, 0, -1)
-		m.Presence = r.presenceColumns(m.Players)
-		m.Casts = r.castColumns(m.Players)
-	} else if b.EffectsFrom >= 0 {
-		m.Effects, b.EffectsUpTo = r.effectColumns(m.Players, b.EffectsFrom, liveMaxEffects)
-	}
+	m.Hits = r.hitColumns(m.Players)
+	m.Effects = r.effectColumns(m.Players)
+	m.Presence = r.presenceColumns(m.Players)
+	m.Casts = r.castColumns(m.Players)
+	m.Party = r.partyColumns(m.Players)
 	b.Meter = m
 }
 
@@ -759,20 +762,12 @@ func (r *Reader) presenceColumns(players []api.MeterPlayer) *api.MeterPresence {
 	return out
 }
 
-// effectColumns lays the effect hits from index from on (at most max; all
-// when max is below zero) out in columns, by time, with both sides named
-// (ADR 0154 §1), and says where they ended. Nil when there are none, so
-// an old app sees nothing new.
-func (r *Reader) effectColumns(players []api.MeterPlayer, from, max int) (*api.MeterEffects, int) {
-	end := len(r.effects)
-	if from > end {
-		from = end
-	}
-	if max >= 0 && end-from > max {
-		end = from + max
-	}
-	if from == end {
-		return nil, end
+// effectColumns lays the effect hits out in columns, by time, with both
+// sides named (ADR 0154 §1). Nil when there are none, so an old app sees
+// nothing new.
+func (r *Reader) effectColumns(players []api.MeterPlayer) *api.MeterEffects {
+	if len(r.effects) == 0 {
+		return nil
 	}
 	out := &api.MeterEffects{Names: []api.EffectName{}, At: []int64{}, Caster: []int{}, Target: []int{}, Spell: []int64{}}
 	index := map[string]int{}
@@ -793,7 +788,7 @@ func (r *Reader) effectColumns(players []api.MeterPlayer, from, max int) (*api.M
 		}
 		return -1
 	}
-	effects := slices.Clone(r.effects[from:end])
+	effects := slices.Clone(r.effects)
 	sort.SliceStable(effects, func(i, j int) bool { return effects[i].at < effects[j].at })
 	prev := int64(0)
 	for _, e := range effects {
@@ -808,7 +803,7 @@ func (r *Reader) effectColumns(players []api.MeterPlayer, from, max int) (*api.M
 		out.Spell = append(out.Spell, e.spell)
 	}
 	if len(out.At) == 0 {
-		return nil, end
+		return nil
 	}
-	return out, end
+	return out
 }

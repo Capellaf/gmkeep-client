@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Capellaf/gmkeep-client/internal/api"
 	"github.com/Capellaf/gmkeep-client/internal/protocol"
 )
 
@@ -57,33 +56,7 @@ func TestEffectsWithServerTime(t *testing.T) {
 	}
 }
 
-// A preview carries only the effect hits from EffectsFrom on, and none when
-// it is below zero (a heartbeat that is not live, ADR 0154 §8).
-func TestPreviewEffectsFrom(t *testing.T) {
-	r := New()
-	for _, m := range []protocol.Message{character(1, "Ana", "G"), character(2, "Rex", "H"), hit(2, 1, -10, 1_000), castHit(2, 1, 7), castHit(2, 1, 8)} {
-		r.Handle(m)
-	}
-	none := &api.Batch{Preview: true, EffectsFrom: -1}
-	r.Contribute(none)
-	if none.Meter.Effects != nil {
-		t.Errorf("not live, effects = %+v", none.Meter.Effects)
-	}
-	all := &api.Batch{Preview: true}
-	r.Contribute(all)
-	if e := all.Meter.Effects; e == nil || len(e.At) != 2 || all.EffectsUpTo != 2 {
-		t.Fatalf("from 0 = %+v up to %d", e, all.EffectsUpTo)
-	}
-	rest := &api.Batch{Preview: true, EffectsFrom: 1}
-	r.Contribute(rest)
-	if e := rest.Meter.Effects; e == nil || len(e.At) != 1 || e.Spell[0] != 8 {
-		t.Fatalf("from 1 = %+v", e)
-	}
-	done := &api.Batch{Preview: true, EffectsFrom: 2}
-	r.Contribute(done)
-	if done.Meter.Effects != nil || done.EffectsUpTo != 2 {
-		t.Errorf("nothing new = %+v", done.Meter.Effects)
-	}
+func TestEmptyReadingHasNoEffects(t *testing.T) {
 	if run(nil).Effects != nil {
 		t.Error("an empty reading has effects")
 	}

@@ -171,19 +171,6 @@ func TestHitSameAcrossReaders(t *testing.T) {
 	}
 }
 
-// The live heartbeat (preview) carries only the totals.
-func TestPreviewWithoutHits(t *testing.T) {
-	r := New()
-	for _, m := range []protocol.Message{join(1, "Eu", "G"), character(2, "Outro", "H"), hit(2, 1, -100, 1000)} {
-		r.Handle(m)
-	}
-	b := &api.Batch{Preview: true}
-	r.Contribute(b)
-	if b.Meter.Hits != nil || len(b.Meter.Players) != 2 {
-		t.Errorf("preview meter = %+v", b.Meter)
-	}
-}
-
 func TestJoinForgetsOldObjectIDs(t *testing.T) {
 	m := run([]protocol.Message{
 		join(1, "Eu", "G"), character(2, "Outro", "H"),

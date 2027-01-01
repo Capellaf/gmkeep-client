@@ -87,8 +87,8 @@ func TestChestLiveEndsWhenIdleAndKeepsBeating(t *testing.T) {
 	if time.Since(start) < r.LiveIdle {
 		t.Fatal("ended before the idle time")
 	}
-	if srv.beats == 0 || srv.counters[0] != nil {
-		t.Fatalf("beats=%d counters=%v", srv.beats, srv.counters)
+	if srv.beats == 0 || srv.beatBodies[0] != "{}" {
+		t.Fatalf("beats=%d bodies=%v", srv.beats, srv.beatBodies)
 	}
 	if len(srv.lives) != 0 {
 		t.Fatalf("lives = %+v", srv.lives)
@@ -154,25 +154,42 @@ func TestChestLiveRetriesOnceAndGoesOn(t *testing.T) {
 	}
 }
 
-func TestHeartbeatCarriesZvZCounters(t *testing.T) {
+// What was read leaves the PC only in the import, after the stop (GMKeep ADR 0293).
+func TestHeartbeatCarriesNothingRead(t *testing.T) {
 	srv, client := newFakeServer(t)
 	srv.stopOnBeat = true
 	r, _ := newRunner(t, client)
-	if _, err := r.Record(context.Background(), &store.Meta{ID: "z1", Modes: []string{api.ModeZvZ}}, fakeCapture(2), nil); err != nil {
-		t.Fatal(err)
+	for id, mode := range map[string]string{"z1": api.ModeZvZ, "c1": api.ModeChests} {
+		if _, err := r.Record(context.Background(), &store.Meta{ID: id, Modes: []string{mode}}, fakeCapture(2), nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if len(srv.counters) == 0 || srv.counters[0] == nil {
-		t.Fatalf("zvz heartbeat without counters: %v", srv.counters)
+	if len(srv.beatBodies) != 2 || srv.beatBodies[0] != "{}" || srv.beatBodies[1] != "{}" {
+		t.Fatalf("heartbeat bodies = %q", srv.beatBodies)
 	}
-	if c := srv.counters[0]; c.LootSeen != 0 || c.DeathsSeen != 0 || c.MeterPlayers != 0 {
-		t.Fatalf("counters = %+v", c)
-	}
+}
 
-	if _, err := r.Record(context.Background(), &store.Meta{ID: "c1", Modes: []string{api.ModeChests}}, fakeCapture(1), nil); err != nil {
-		t.Fatal(err)
-	}
-	if last := srv.counters[len(srv.counters)-1]; last != nil {
-		t.Fatalf("chests heartbeat with counters: %+v", last)
+// paceAPI answers next_in and stops at the third beat.
+type paceAPI struct {
+	API
+	beats int
+}
+
+func (a *paceAPI) Heartbeat(context.Context, string) (*api.HeartbeatResponse, error) {
+	a.beats++
+	return &api.HeartbeatResponse{Stop: a.beats == 3, NextIn: 1}, nil
+}
+
+func TestRecordFollowsThePaceOfTheApp(t *testing.T) {
+	a := &paceAPI{}
+	r, _ := newRunner(t, a)
+	r.HeartbeatEvery = time.Hour
+	r.FirstBeat = 5 * time.Millisecond
+	// next_in is in seconds: a negative jitter brings the test down to milliseconds.
+	r.Jitter = func() time.Duration { return -time.Second + 5*time.Millisecond }
+	reason, err := r.Record(context.Background(), &store.Meta{ID: "p1", Modes: []string{api.ModeZvZ}}, fakeCapture(1), nil)
+	if err != nil || reason != StoppedByApp || a.beats != 3 {
+		t.Fatalf("record = %s, %v, beats=%d", reason, err, a.beats)
 	}
 }
 

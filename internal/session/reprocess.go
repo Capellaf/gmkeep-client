@@ -28,10 +28,11 @@ import (
 // weapon (GMKeep v0.27.0, ADR 0158); 0.11.0 once more with the health after
 // each hit, the maximum health and the casts (GMKeep v0.40.0, ADR 0218); 0.11.1 once more so
 // the app works out the minutes in action, pulls and walls (GMKeep v0.41.0,
-// ADR 0220), which it can only do with the hits. Sessions
+// ADR 0220), which it can only do with the hits; 0.18.0 once more with who
+// was in the reader's party, for the engages (GMKeep ADR 0328). Sessions
 // sent, or sent again, by an older client get their meter rebuilt from the raw
 // capture and sent again.
-const MeterFixedIn = "0.11.1"
+const MeterFixedIn = "0.18.0"
 
 // ReprocessOld rebuilds the meter of the sent sessions whose meter came from a
 // client older than MeterFixedIn and sends it again, one at a time. A session

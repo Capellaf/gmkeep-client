@@ -86,7 +86,7 @@ func (r *Runner) chestLive(ctx context.Context, id string, subscribe func(handle
 				return StoppedByYield
 			case <-beat.C:
 				hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				res, err := r.API.Heartbeat(hctx, id, nil, nil)
+				res, err := r.API.Heartbeat(hctx, id)
 				cancel()
 				switch {
 				case err == nil && res.Stop:

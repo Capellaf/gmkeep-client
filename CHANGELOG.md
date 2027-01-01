@@ -7,6 +7,12 @@ senão patch), faz o commit na `main` e usa o texto das três seções como nota
 língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
 frases que o jogador entenda sem saber como o cliente funciona.
 
+## 0.18.0
+
+- Durante a leitura, o cliente não envia mais loot, mortes nem contagens: tudo vai junto quando a leitura termina.
+- O cliente informa quem está na sua PT durante a luta, para o GMKeep analisar cada engage da PT do caller.
+- As leituras de ZvZ recentes, com a captura ainda no PC, são reenviadas uma vez com essa informação.
+
 ## 0.17.1
 
 - Correção: a leitura automática abre de uma pasta protegida do Windows, que outros programas do PC não conseguem alterar.

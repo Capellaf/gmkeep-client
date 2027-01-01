@@ -3,6 +3,12 @@
 The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. New notes go in a `## Unreleased` section at the top, which
 the release workflow renames to the version (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
 
+## 0.18.0
+
+- During the reading, the client no longer sends loot, deaths or counts: everything goes together when the reading ends.
+- The client tells GMKeep who is in your party during the fight, so GMKeep can analyze each engage of the caller's party.
+- Recent ZvZ readings whose capture is still on the PC are sent once more with that information.
+
 ## 0.17.1
 
 - Fix: automatic reading opens from a protected Windows folder that other programs on the PC cannot change.
