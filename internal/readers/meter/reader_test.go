@@ -153,6 +153,28 @@ func TestHealthUpdatesList(t *testing.T) {
 	}
 }
 
+// The grouped changes say the health after each one: it goes with the hits, and
+// what a heal gave back comes from it.
+func TestHealthUpdatesKeepHealth(t *testing.T) {
+	m := run([]protocol.Message{
+		join(1, "Eu", "G"), character(2, "Outro", "H"),
+		{Kind: protocol.Event, Code: evHealthUpdates, Params: map[byte]any{
+			0: int64(2), 1: []int32{10, 11, 12}, 2: []float32{-300, 200, -900}, 3: []float32{700, 800, 0},
+			4: []byte{1, 2, 3}, 5: []byte{3, 2, 2}, 6: []int16{1, 2, 1}, 7: []int16{5, 6, 7},
+		}},
+	})
+	h := m.Hits
+	if h == nil || len(h.HP) != 3 {
+		t.Fatalf("hits = %+v, want 3 with health", h)
+	}
+	if h.HP[0] != 700 || h.HP[1] != 800 || h.HP[2] != 0 {
+		t.Errorf("hp = %v, want [700 800 0]", h.HP)
+	}
+	if h.Eff[1].String() != "100" {
+		t.Errorf("eff = %v, want 100 for the heal", h.Eff[1])
+	}
+}
+
 // Another reader in the same map sees other objectIds for the same players
 // but must send the same hit (same names, time, spell and value), so the app
 // counts it once (ADR 0148 §2).

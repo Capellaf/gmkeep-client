@@ -299,19 +299,23 @@ func (r *Reader) Handle(m protocol.Message) {
 		}
 		r.change(target, at, delta, eff, causer, hasCauser, spell, hp)
 	case m.Code == evHealthUpdates:
-		// Several changes on the same target; [1], [2], [6] and [7] are parallel lists.
+		// Several changes on the same target; [1], [2], [3], [6] and [7] are parallel lists.
 		target, ok := intParam(p, 0)
 		if !ok {
 			return
 		}
-		at, deltas, causers, spells := listParam(p, 1), listParam(p, 2), listParam(p, 6), listParam(p, 7)
+		at, deltas, healths := listParam(p, 1), listParam(p, 2), listParam(p, 3)
+		causers, spells := listParam(p, 6), listParam(p, 7)
 		if len(at) > 0 {
 			r.tick(int64(at[len(at)-1]), m.Time)
 		}
-		// [3] comes as zeros here: the health after each change is unknown.
 		for i, d := range deltas {
-			eff := r.effective(target, d, 0, false)
-			r.change(target, int64(at.at(i)), d, eff, int64(causers.at(i)), i < len(causers), int64(spells.at(i)), 0)
+			hp := max(0, healths.at(i))
+			eff := r.effective(target, d, hp, hp > 0)
+			if hp > 0 {
+				r.maxHealth(target, hp)
+			}
+			r.change(target, int64(at.at(i)), d, eff, int64(causers.at(i)), i < len(causers), int64(spells.at(i)), hp)
 		}
 	case m.Code == evRegenHealth:
 		// [0] objectId, [2] health, [3] maximum health.

@@ -4,6 +4,10 @@ Las mismas secciones `## X.Y.Z` del `CHANGELOG.md`, en español. Las notas nueva
 arriba, que el workflow de release renombra a la versión (ADR 0225 del GMKeep). Las versiones anteriores a la 0.12.0
 solo están en portugués.
 
+## 0.19.0
+
+- La lectura guarda la vida del enemigo también cuando varios golpes caen juntos, para que GMKeep diga con más certeza por qué un engage no mató.
+
 ## 0.18.0
 
 - Durante la lectura, el cliente ya no envía loot, muertes ni conteos: todo va junto cuando la lectura termina.

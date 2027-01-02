@@ -3,6 +3,10 @@
 The same `## X.Y.Z` sections as `CHANGELOG.md`, in English. New notes go in a `## Unreleased` section at the top, which
 the release workflow renames to the version (GMKeep ADR 0225). Versions before 0.12.0 are only in Portuguese.
 
+## 0.19.0
+
+- The reading also keeps the enemy's health when several hits land together, so GMKeep can tell with more certainty why an engage did not kill.
+
 ## 0.18.0
 
 - During the reading, the client no longer sends loot, deaths or counts: everything goes together when the reading ends.

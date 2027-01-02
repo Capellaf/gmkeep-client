@@ -7,6 +7,10 @@ senão patch), faz o commit na `main` e usa o texto das três seções como nota
 língua de cada jogador (ADR 0225 do GMKeep). Escreva cada item como `- Novidade` ou `- Correção: …`, em uma ou duas
 frases que o jogador entenda sem saber como o cliente funciona.
 
+## 0.19.0
+
+- A leitura guarda a vida do inimigo também quando vários golpes caem juntos, para o GMKeep dizer com mais certeza por que um engage não matou.
+
 ## 0.18.0
 
 - Durante a leitura, o cliente não envia mais loot, mortes nem contagens: tudo vai junto quando a leitura termina.
